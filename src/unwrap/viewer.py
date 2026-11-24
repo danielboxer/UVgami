@@ -4,6 +4,7 @@ import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
 
+from ..no_bpy.mesh import lowest_index_part_labels, undirected_edge_keys
 from ..utils.io import obj_numeric_columns, parse_obj_faces
 from .manager import manager
 
@@ -31,6 +32,8 @@ WIRE_EDGE_BUCKET = 2.0
 # PACK_MARGIN = 0.01
 
 _corner_angle = None
+_is_quad_diagonal = None
+_polygon_corner_of_triangle_corner = None
 
 
 def _corner_angles(triangle_corners):
@@ -43,16 +46,57 @@ def _corner_angles(triangle_corners):
     return numpy.arctan2(numpy.sqrt(numpy.maximum(squared, 0)), dot)
 
 
-def load_input_mesh(path):
-    global _corner_angle
+def _triangle_edges(triangles):
+    edges = numpy.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2]))
+    edges.sort(axis=1)
+    return edges
+
+
+def _polygon_corners(triangles, edge_keys, is_quad_diagonal):
+    triangle_count = len(triangles)
+    rows = numpy.flatnonzero(is_quad_diagonal)
+    rows = rows[numpy.argsort(edge_keys[rows], kind="stable")]
+    shared = edge_keys[rows[1:]] == edge_keys[rows[:-1]]
+    pairs = numpy.stack(
+        (rows[:-1][shared] % triangle_count, rows[1:][shared] % triangle_count), axis=1
+    )
+    polygon = lowest_index_part_labels(triangle_count, pairs)
+    corner_keys = (numpy.repeat(polygon, 3) << 32) | triangles.reshape(-1)
+    return numpy.unique(corner_keys, return_inverse=True)[1].reshape(-1)
+
+
+def _polygon_corner_sums(angles, polygon_corner):
+    sums = numpy.bincount(polygon_corner, weights=angles.reshape(-1))
+    return sums[polygon_corner].reshape(angles.shape)
+
+
+def load_input_mesh(path, *, keeps_quads):
+    global _corner_angle, _is_quad_diagonal, _polygon_corner_of_triangle_corner
     _corner_angle = None
+    _is_quad_diagonal = None
+    _polygon_corner_of_triangle_corner = None
     if not path.is_file():
         return
     text = path.read_text()
     positions = obj_numeric_columns(text, "v", 3).astype(numpy.float32)
-    triangle_corners = positions[parse_obj_faces(text).loop_vertices.reshape(-1, 3)]
+    triangles = parse_obj_faces(text).loop_vertices.reshape(-1, 3)
     # optcuts snapshots keep the input face order
-    _corner_angle = _corner_angles(triangle_corners)
+    _corner_angle = _corner_angles(positions[triangles])
+    if not keeps_quads:
+        return
+    locked_text = path.with_name(f"{path.stem}_locked").read_text()
+    locked = numpy.array(locked_text.split(), dtype=numpy.int64).reshape(-1, 2)
+    edges = _triangle_edges(triangles)
+    edge_keys = undirected_edge_keys(edges[:, 0], edges[:, 1])
+    _is_quad_diagonal = numpy.isin(
+        edge_keys, undirected_edge_keys(locked[:, 0], locked[:, 1])
+    )
+    _polygon_corner_of_triangle_corner = _polygon_corners(
+        triangles, edge_keys, _is_quad_diagonal
+    )
+    _corner_angle = _polygon_corner_sums(
+        _corner_angle, _polygon_corner_of_triangle_corner
+    )
 
 
 # def _island_of_vertex(edges, vertex_count):
@@ -124,8 +168,9 @@ def set_snapshot(uv_positions, uv_indices):
     triangles = numpy.asarray(uv_indices, dtype=numpy.int32)
     co = numpy.asarray(uv_positions, dtype=numpy.float32)
 
-    edges = numpy.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2]))
-    edges.sort(axis=1)
+    edges = _triangle_edges(triangles)
+    if _is_quad_diagonal is not None and len(_is_quad_diagonal) == len(edges):
+        edges = edges[~_is_quad_diagonal]
     edges = numpy.unique(edges, axis=0)
     # island = _island_of_vertex(edges, len(co))
     # co = _pack_islands(co, island, island.max() + 1)
@@ -134,8 +179,13 @@ def set_snapshot(uv_positions, uv_indices):
     _fill_batch = None
     if _corner_angle is not None and len(_corner_angle) == len(triangles):
         uv_corners = co[triangles]
-        # Blender's angle stretch overlay uses the same measurement
-        angle_error = numpy.abs(_corner_angles(uv_corners) - _corner_angle) / numpy.pi
+        uv_angle = _corner_angles(uv_corners)
+        if _polygon_corner_of_triangle_corner is not None:
+            uv_angle = _polygon_corner_sums(
+                uv_angle, _polygon_corner_of_triangle_corner
+            )
+        # Blender's angle stretch overlay uses the same measurement, per polygon corner
+        angle_error = numpy.abs(uv_angle - _corner_angle) / numpy.pi
         weight = (1 - (1 - angle_error) ** 2).reshape(-1)
         # blender's weight ramp, ported from BKE_defvert_weight_to_rgb, GPL-2.0-or-later
         colors = numpy.ones((weight.size, 4), dtype=numpy.float32)
