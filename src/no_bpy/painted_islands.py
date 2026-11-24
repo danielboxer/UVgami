@@ -5,6 +5,7 @@ import numpy
 from .engine_run import (
     FLOAT,
     INTEGER,
+    packed_mesh_arrays,
     packed_reader,
     poll_run,
     start_packed,
@@ -57,15 +58,6 @@ def unpaint_closed_parts(corners, totals, painted):
     return painted & numpy.isin(face_labels, labels[tails[on_outline]])
 
 
-def _mesh_input(positions, corners, totals):
-    return [
-        numpy.array([len(positions), len(totals)], dtype=INTEGER),
-        numpy.asarray(positions, dtype=FLOAT).reshape(-1),
-        numpy.asarray(totals, dtype=INTEGER),
-        numpy.asarray(corners, dtype=INTEGER),
-    ]
-
-
 def painted_outline_job(
     command, workdir, positions, corners, totals, painted, plane, cancelled=None
 ):
@@ -77,7 +69,7 @@ def painted_outline_job(
         has_mirror = mirrors >= 0
         painted = painted.copy()
         painted[has_mirror] |= painted[mirrors[has_mirror]]
-    arrays = [*_mesh_input(positions, corners, totals), painted.astype(INTEGER)]
+    arrays = [*packed_mesh_arrays(positions, corners, totals), painted.astype(INTEGER)]
     run = start_packed(
         command,
         workdir,
@@ -94,7 +86,7 @@ def _flatten(command, workdir, positions, corners, totals, cancelled):
         in_overlapping_island = take(INTEGER, len(totals)) == 1
         return in_overlapping_island, take(FLOAT, 2 * len(corners)).reshape(-1, 2)
 
-    arrays = _mesh_input(positions, corners, totals)
+    arrays = packed_mesh_arrays(positions, corners, totals)
     return poll_run(
         start_packed(command, workdir, "paint-flatten", arrays, read), cancelled
     )

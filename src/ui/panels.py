@@ -476,7 +476,8 @@ class UVGAMI_PT_island_uv(bpy.types.Panel):
         column.scale_y = 1.5
         column.operator("uvgami.unwrap_island", icon="UV")
         column.operator("uvgami.relax_island", icon="UV_VERTEXSEL")
-        column.operator("uvgami.combine_islands", icon="UV_ISLANDSEL")
+        if ENGINES["OPTCUTS"].supports_combine_islands:
+            column.operator("uvgami.combine_islands", icon="UV_ISLANDSEL")
 
         area = box.box()
         row = area.row()

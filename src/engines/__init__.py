@@ -25,6 +25,7 @@ class Engine:
     auto_proxy_hard_surface_faces = 50000
     supports_hard_surface = False
     supports_painted_islands = False
+    supports_combine_islands = False
     keeps_plane_vertices_on_u_zero = False
     supports_regions = False
     segments_automatically = True

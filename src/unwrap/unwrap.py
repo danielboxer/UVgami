@@ -45,6 +45,7 @@ class Unwrap:
         transfer_uvs_job=None,
         segment_weld_job=None,
         copy_modifiers_job=None,
+        unwrap_if_relax_fails=None,
         preseeded: bool = False,
         symmetric: bool = False,
         had_preparation: bool = False,
@@ -67,6 +68,7 @@ class Unwrap:
         self.transfer_uvs_job = transfer_uvs_job
         self.segment_weld_job = segment_weld_job
         self.copy_modifiers_job = copy_modifiers_job
+        self.unwrap_if_relax_fails = unwrap_if_relax_fails
 
         self.copy_of = None
         self.copy_matrix = None

@@ -765,6 +765,15 @@ class UnwrapManager:
         if exit_code >= 2**31:
             exit_code -= 2**32
 
+        # optcuts exits 114 when a nocut relax gets a map that folds or overlaps itself
+        relax_failed = exit_code == 114
+        if relax_failed and unwrap.unwrap_if_relax_fails is not None:
+            self.remove_unwrap(unwrap)
+            unwrap.release_engine()
+            unwrap.cleanup()
+            self.add(unwrap.unwrap_if_relax_fails)
+            return
+
         described = self.engine.describe_failure(exit_code)
         if described is None:
             self.error_code = exit_code
