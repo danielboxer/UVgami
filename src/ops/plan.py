@@ -496,7 +496,9 @@ class PlanSession:
         regions_changed = False
         if self.regions is not None:
             region_hit = hit if edits_regions else None
-            regions_changed = self.regions.hover(region, region_hit)
+            regions_changed = self.regions.hover(
+                region, region_hit, picking_parts=picks_parts(event)
+            )
         paint_before = self.hovers_paint
         self.hovers_paint = (
             hit is not None and not picks_parts(event) and bool(self.painted[hit.face])

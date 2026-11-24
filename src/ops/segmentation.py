@@ -96,6 +96,7 @@ class RegionEditor:
         self.hovered_loop_key = None
         self.hovered_loops = NO_LOOPS
         self.hovered_part = None
+        self.picking_parts = False
         self._join_parts()
 
     def _world(self, points):
@@ -223,9 +224,10 @@ class RegionEditor:
         self.hovered_loop_key = edge
         self.hovered_loops = self.loop_candidates[edge]
 
-    def hover(self, region, hit):
+    def hover(self, region, hit, *, picking_parts):
         hovered_before, loops_before = self.hovered, self.hovered_loops
-        part_before = self.hovered_part
+        part_before, picking_before = self.hovered_part, self.picking_parts
+        self.picking_parts = picking_parts
         self.hovered, self.hovered_part = None, None
         self.hovered_loop_key, self.hovered_loops = None, NO_LOOPS
         if hit is not None and self.edits_face(hit.face):
@@ -263,6 +265,7 @@ class RegionEditor:
             self.hovered != hovered_before
             or self.hovered_loops is not loops_before
             or self.hovered_part != part_before
+            or self.picking_parts != picking_before
         )
 
     def _drawn_loops(self, part_regions):
@@ -455,6 +458,8 @@ class RegionEditor:
                 color = HOVER_COLOR
             elif pair in self.on:
                 color = BORDER_COLOR
+            elif self.picking_parts:
+                continue
             else:
                 color = OFF_BORDER_COLOR
             if pair not in self.border_batches:
