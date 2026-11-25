@@ -4,13 +4,14 @@ import bmesh
 import bpy
 
 # from .part_overrides import UV_SCALE_ATTRIBUTE
-from .no_bpy import faces_by_edge, islands_from_uvs
+from .no_bpy import islands_from_uvs
+from .no_bpy.mesh_reads import loop_vertices_and_face_sizes
 from .similar import find_stacks
 from .utils.mesh import (
     corner_uvs,
     edit_restore,
-    face_vertices,
     in_object_mode,
+    loop_uvs,
 )
 
 Stack = namedtuple(
@@ -26,18 +27,14 @@ Stack = namedtuple(
 )
 
 
-def island_stacks(obj, faces=None, edges=None):
+def island_stacks(obj):
     mesh = obj.data
     if mesh.uv_layers.active is None:
         return []
-    if faces is None:
-        faces = face_vertices(mesh)
-    if edges is None:
-        edges = faces_by_edge(faces)
     uvs = corner_uvs(mesh)
 
     stacks = []
-    groups = islands_from_uvs(faces, uvs, edges)
+    groups = islands_from_uvs(*loop_vertices_and_face_sizes(mesh), loop_uvs(mesh))
     for kept, duplicates in find_stacks(groups, uvs):
         anchor_loop = (kept[0], 0)
         anchor = complex(*uvs[kept[0]][0])
@@ -127,13 +124,12 @@ def _move_duplicates_onto_kept_island(obj, stacks):
 #     bmesh.update_edit_mesh(obj.data)
 
 
-def pack_objects(objects, props, topology=None):
+def pack_objects(objects, props):
     if not objects:
         return
-    topology = topology or {}
 
     def read_and_pack():
-        stacks_of = {obj: island_stacks(obj, *topology.get(obj, ())) for obj in objects}
+        stacks_of = {obj: island_stacks(obj) for obj in objects}
         edit_restore(objects, pack, stacks_of, props)
 
     # foreach_get reads come back empty in edit mode

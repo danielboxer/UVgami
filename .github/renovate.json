@@ -9,11 +9,8 @@
 	],
 	"timezone": "America/Toronto",
 	"updateNotScheduled": false,
-	"enabledManagers": ["github-actions", "pep621"],
+	"enabledManagers": ["github-actions"],
 	"minimumReleaseAge": "14 days",
-	"lockFileMaintenance": {
-		"enabled": true
-	},
 	"vulnerabilityAlerts": {
 		"labels": ["security"]
 	},

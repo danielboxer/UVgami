@@ -15,10 +15,7 @@ output/
 # bundled engine binaries
 /engine-builds/
 
-# the segment builds release-check bundles
 /bin/
-
-# local test builds from dev/build.ps1
 /dist/
 
 build-perf/
@@ -32,3 +29,5 @@ post/
 /AGENTS.md
 /CLAUDE.md
 /pytest.ini
+/pyproject.toml
+/uv.lock

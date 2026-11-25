@@ -107,12 +107,12 @@ def start_run(folder, args, env, out_path, face_count, read):
     return EngineRun(launch(folder, args, env), folder, out_path, face_count, read)
 
 
-def packed_mesh_arrays(positions, corners, totals):
+def packed_mesh_arrays(mesh):
     return [
-        numpy.array([len(positions), len(totals)], dtype=INTEGER),
-        numpy.asarray(positions, dtype=FLOAT).reshape(-1),
-        numpy.asarray(totals, dtype=INTEGER),
-        numpy.asarray(corners, dtype=INTEGER),
+        numpy.array([len(mesh.positions), len(mesh.totals)], dtype=INTEGER),
+        numpy.asarray(mesh.positions, dtype=FLOAT).reshape(-1),
+        numpy.asarray(mesh.totals, dtype=INTEGER),
+        numpy.asarray(mesh.corners, dtype=INTEGER),
     ]
 
 

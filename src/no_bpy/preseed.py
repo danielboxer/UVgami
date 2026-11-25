@@ -132,9 +132,7 @@ def preseed_job(
     command,
     optcuts,
     workdir,
-    positions,
-    corners,
-    totals,
+    mesh,
     weights,
     plane,
     surface_modes,
@@ -144,7 +142,7 @@ def preseed_job(
     cancelled=None,
     progress=None,
 ):
-    faces = faces_from_arrays(corners, totals)
+    faces = faces_from_arrays(mesh.corners, mesh.totals)
     folder = new_run_folder(workdir)
     stage_count = 1
 
@@ -155,7 +153,7 @@ def preseed_job(
 
     try:
         obj_path = folder / f"{ENGINE_INPUT_STEM}.obj"
-        write_obj(obj_path, positions.tolist(), faces)
+        write_obj(obj_path, mesh.positions.tolist(), faces)
         _write_weights(folder / f"{ENGINE_INPUT_STEM}_weights", weights)
         write_face_values(folder / f"{ENGINE_INPUT_STEM}_modes", surface_modes)
         if material_indices is not None:
@@ -217,21 +215,12 @@ def preseed_job(
         remove_folder(folder)
 
 
-def classify_job(
-    hardsurface_command,
-    workdir,
-    positions,
-    corners,
-    totals,
-    surface_modes,
-    cancelled=None,
-):
-    faces = faces_from_arrays(corners, totals)
+def classify_job(hardsurface_command, workdir, mesh, surface_modes, cancelled=None):
     return resolved_surface_modes(
         hardsurface_command,
         workdir,
-        positions.tolist(),
-        faces,
+        mesh.positions.tolist(),
+        faces_from_arrays(mesh.corners, mesh.totals),
         surface_modes,
         cancelled,
     )

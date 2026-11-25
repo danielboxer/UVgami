@@ -1,8 +1,8 @@
-![Banner](docs/img/readme/banner.jpg)
+![Banner](https://uvgami.com/demos/banner.jpg)
 
 Try it in your browser at [uvgami.com](https://uvgami.com)!
 
-![UVgami](docs/img/readme/demo.gif)
+![UVgami](https://uvgami.com/demos/demo.gif)
 
 ## Quickstart
 
@@ -19,15 +19,15 @@ There are [three](#engines) supported engines.
 
 Add this repository URL: `https://uvgami.com/index.json` in Blender
 
-![Elephant](docs/img/readme/elephant.jpg)
+![Elephant](https://uvgami.com/demos/elephant.jpg)
 
-![Elephant 2](docs/img/readme/elephant_seams.jpg)
+![Elephant 2](https://uvgami.com/demos/elephant_seams.jpg)
 
-![Seam Restrictions](docs/img/readme/elephant_weights.jpg)
+![Seam Restrictions](https://uvgami.com/demos/elephant_weights.jpg)
 
-![Ostrich](docs/img/readme/ostrich.jpg)
+![Ostrich](https://uvgami.com/demos/ostrich.jpg)
 
-![Rhino](docs/img/readme/rhino.jpg)
+![Rhino](https://uvgami.com/demos/rhino.jpg)
 
 ## Engines
 

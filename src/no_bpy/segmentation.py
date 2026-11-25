@@ -15,6 +15,7 @@ from .engine_run import (
 from .mesh import (
     faces_from_arrays,
     find_root,
+    lowest_index_part_labels,
     next_corners_in_face,
     undirected_edge_keys,
 )
@@ -22,9 +23,8 @@ from .preseed import SegmentRegions, resolved_surface_modes, write_face_values
 
 # from collections import namedtuple
 # from .engine_run import EngineError, stdout_path
-# from .mesh import edge_keys, following_corners
+# from .mesh import edge_keys, lowest_index_part_labels
 # from .preseed import submesh
-# from .proxy import connected_labels
 
 INPUT_STEM = "segment"
 OUTPUT_NAME = "regions.bin"
@@ -117,18 +117,15 @@ EdgeFacePairs = namedtuple("EdgeFacePairs", "first second edges")
 
 def edge_face_pairs(corners, totals):
     face_of_corner = numpy.repeat(numpy.arange(len(totals)), totals)
-    next_corner = next_corners_in_face(totals)
-    low = numpy.minimum(corners, corners[next_corner])
-    high = numpy.maximum(corners, corners[next_corner])
-    keys = undirected_edge_keys(corners, corners[next_corner])
+    keys = undirected_edge_keys(corners, corners[next_corners_in_face(totals)])
     order = numpy.argsort(keys, kind="stable")
     shared = keys[order][:-1] == keys[order][1:]
     first = face_of_corner[order[:-1][shared]]
     second = face_of_corner[order[1:][shared]]
     distinct = first != second
     first, second = first[distinct], second[distinct]
-    edge_corners = order[:-1][shared][distinct]
-    edges = numpy.stack([low[edge_corners], high[edge_corners]], axis=1)
+    edge_keys = keys[order[:-1][shared][distinct]]
+    edges = numpy.stack([edge_keys >> 32, edge_keys & 0xFFFFFFFF], axis=1)
     return EdgeFacePairs(first, second, edges)
 
 
@@ -193,12 +190,11 @@ SMALL_MATERIAL_PATCH_SHARE = 0.01
 
 
 def labels_split_by_material(labels, materials, face_pairs, face_areas):
-    parent = list(range(len(labels)))
     first, second = face_pairs.first, face_pairs.second
     joined = (labels[first] == labels[second]) & (materials[first] == materials[second])
-    for face, other in zip(first[joined].tolist(), second[joined].tolist()):
-        parent[find_root(parent, other)] = find_root(parent, face)
-    patches = numpy.array([find_root(parent, face) for face in range(len(parent))])
+    patches = lowest_index_part_labels(
+        len(labels), numpy.stack([first[joined], second[joined]], axis=1)
+    )
     segmented = labels > 0
     patch_areas = numpy.bincount(patches, weights=face_areas, minlength=len(labels))
     small = patch_areas < SMALL_MATERIAL_PATCH_SHARE * face_areas[segmented].sum()
@@ -219,7 +215,9 @@ def labels_split_by_material(labels, materials, face_pairs, face_areas):
         best = neighbor_of.get(patch)
         if best is None or (count, -neighbor) > (contacts[patch, best], -best):
             neighbor_of[patch] = neighbor
-    merged = numpy.array([neighbor_of.get(patch, patch) for patch in patches.tolist()])
+    merged_patch = numpy.arange(len(labels))
+    merged_patch[list(neighbor_of)] = list(neighbor_of.values())
+    merged = merged_patch[patches]
     _, dense = numpy.unique(merged[segmented], return_inverse=True)
     split = numpy.zeros(len(labels), dtype=numpy.int64)
     split[segmented] = dense + 1
@@ -260,9 +258,7 @@ def nested_fine_labels(labels, fine_labels):
 def segment_job(
     command,
     workdir,
-    positions,
-    corners,
-    totals,
+    mesh,
     surface_modes,
     kept_faces,
     # stored_labels=None,
@@ -272,6 +268,7 @@ def segment_job(
     cancelled=None,
     progress=None,
 ):
+    positions, corners, totals = mesh
     faces = faces_from_arrays(corners, totals)
     folder = new_run_folder(workdir)
     input_path = folder / f"{INPUT_STEM}.obj"
@@ -312,19 +309,17 @@ def segment_job(
 def stored_segment_job(
     command,
     workdir,
-    positions,
-    corners,
-    totals,
+    mesh,
     surface_modes,
     fine_labels,
     border_edges,
     cancelled=None,
 ):
-    faces = faces_from_arrays(corners, totals)
+    faces = faces_from_arrays(mesh.corners, mesh.totals)
     resolved = resolved_surface_modes(
-        command, workdir, positions.tolist(), faces, surface_modes, cancelled
+        command, workdir, mesh.positions.tolist(), faces, surface_modes, cancelled
     )
-    borders = pair_borders(edge_face_pairs(corners, totals), fine_labels)
+    borders = pair_borders(edge_face_pairs(mesh.corners, mesh.totals), fine_labels)
     on_pairs = on_pairs_with_edges(borders, border_edges)
     labels, region_count = joined_labels(fine_labels, borders, on_pairs)
     return SegmentRegions(
@@ -386,7 +381,7 @@ def stored_segment_job(
 #     faces = faces_from_arrays(corners, totals)
 #     face_pairs = edge_face_pairs(positions, corners, totals)
 #     # the loop runs over the whole loose part, so it can close through other regions
-#     part = connected_labels(
+#     part = lowest_index_part_labels(
 #         len(faces), numpy.stack([face_pairs.first, face_pairs.second], axis=1)
 #     )
 #     part_faces = numpy.flatnonzero(part == part[seed])

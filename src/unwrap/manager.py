@@ -10,18 +10,16 @@ import numpy
 
 from ..grid import add_grid, grid_material
 from ..hard_surface import finish_hard_surface
-from ..no_bpy import faces_by_edge
 from ..no_bpy.uv_transfer import AMBIGUOUS_GEOMETRY
 from ..pack import pack_objects, show_seams
 from ..part_overrides import OVERRIDE_ATTRIBUTES
 from ..similar import write_twin_output
-from ..utils.io import import_obj
+from ..utils.io import import_obj, mesh_object
 from ..utils.mesh import (
     add_shading_modifiers,
     check_collection,
     check_exists,
     edit_restore,
-    face_vertices,
     mark_not_unwrapped,
     move_to_collection,
     write_painted_faces,
@@ -32,14 +30,6 @@ from .batch import BatchProcess, last_meaningful_line
 from .job import Join, Result, TransferReport, merge_outputs
 from .logger import logger
 from .progress_bar import IDLE_PROGRESS, progress_bar
-
-STATUS_SECONDS = 5
-DISPATCH_SECONDS = 0.1
-QUEUED_DISPATCH_SECONDS = 0.02
-TRANSFER_PROGRESS_SHARE = 0.4
-PREPARATION_PROGRESS_SHARE = 0.2
-# sidebar rebuilds during a click drop the click
-PANEL_REDRAW_SECONDS = 1.0
 
 
 class SettingsCopy:
@@ -73,7 +63,16 @@ class Preparing:
 
 
 EngineFailure = namedtuple("EngineFailure", ["unwrap", "handle", "detail"])
+
+
 STOP_SECONDS = 180
+STATUS_SECONDS = 5
+DISPATCH_SECONDS = 0.1
+QUEUED_DISPATCH_SECONDS = 0.02
+TRANSFER_PROGRESS_SHARE = 0.4
+PREPARATION_PROGRESS_SHARE = 0.2
+# sidebar rebuilds during a click drop the click
+PANEL_REDRAW_SECONDS = 1.0
 
 
 class UnwrapManager:
@@ -89,6 +88,7 @@ class UnwrapManager:
         self._dispatch_handle = None
         self.pieces_still_arriving = 0
         self.preparing = []
+        self.session_number = 0
         self.summary = []
         self.summary_failed = False
         self._reset_session()
@@ -113,7 +113,6 @@ class UnwrapManager:
         self.exit_viewer = False
         self.viewer_done = False
         self._pack_output_objects = []
-        self._pack_topology = {}
         self._drawn_panel_state = None
         self._panel_drawn_at = 0.0
         self.session_started_at = time.monotonic()
@@ -517,7 +516,7 @@ class UnwrapManager:
     def _import_and_finalize(self, unwrap, merged):
         props = self.props
 
-        output = import_obj(merged.path, f"{unwrap.input_name}_unwrapped")
+        output = mesh_object(f"{unwrap.input_name}_unwrapped", merged.mesh)
         export = unwrap.export
         pieces = unwrap.join_job.finished if unwrap.join_job is not None else [unwrap]
 
@@ -572,9 +571,7 @@ class UnwrapManager:
                     start = stop
                 if start != face_count:
                     ranges = [(0, face_count)]
-            faces = face_vertices(output.data)
-            finish_hard_surface(output, faces, ranges)
-            self._pack_topology[output] = (faces, faces_by_edge(faces))
+            finish_hard_surface(output, ranges)
 
         if props.pack_after_unwrap:
             self._pack_output_objects.append(output)
@@ -585,7 +582,6 @@ class UnwrapManager:
         weld_job = unwrap.segment_weld_job
         if weld_job is not None and unwrap.transfer_uvs_job is None:
             weld_job.finish(output)
-            self._pack_topology.pop(output, None)
 
         if unwrap.copy_modifiers_job is not None:
             unwrap.copy_modifiers_job.finish(output)
@@ -836,10 +832,10 @@ class UnwrapManager:
             ]
             if valid_objects:
                 if props.combine_uvs:
-                    pack_objects(valid_objects, props, self._pack_topology)
+                    pack_objects(valid_objects, props)
                 else:
                     for obj in valid_objects:
-                        pack_objects([obj], props, self._pack_topology)
+                        pack_objects([obj], props)
 
         counts = self._result_counts()
         bpy.ops.ed.undo_push(message="UVgami Unwrap")
@@ -929,7 +925,7 @@ class UnwrapManager:
     def _show_status(self):
         text = f"UVgami: {self.summary[0]}"
         if self.summary_failed:
-            set_status(f"{text}", "ERROR")
+            set_status(text, "ERROR")
         else:
             set_status(text)
             bpy.app.timers.register(
@@ -942,18 +938,16 @@ class UnwrapManager:
         set_status(None)
 
     def drop_preparing(self, entry):
-        # end_session can clear the list before this call
-        if entry in self.preparing:
-            self.preparing.remove(entry)
+        self.preparing.remove(entry)
 
     def finished_adding(self):
-        # builder timers can call this after end_session sets the count to 0
-        self.pieces_still_arriving = max(0, self.pieces_still_arriving - 1)
+        self.pieces_still_arriving -= 1
 
     def end_session(self):
         # imported here because viewer imports the manager
         from .viewer import stop_viewer_draw
 
+        self.session_number += 1
         for entry in list(self.preparing):
             entry.cancel()
         # file loads remove the builder timers that clear these
@@ -982,7 +976,6 @@ class UnwrapManager:
         self.is_viewer_active = False
         self.is_active = False
         self._pack_output_objects.clear()
-        self._pack_topology.clear()
         for path in get_io_dir_paths():
             clear_io_dir(path)
         tag_redraw()

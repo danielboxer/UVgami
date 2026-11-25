@@ -42,7 +42,7 @@ UV_ARCHIVES = {
 def find_partfield_dev_repo():
     repo = get_dir_path()
     if (
-        (repo / "dev" / "uvgami_cli").is_dir()
+        (repo / "pyproject.toml").is_file()
         and (repo / ".venv").is_dir()
         and shutil.which("uv") is not None
     ):

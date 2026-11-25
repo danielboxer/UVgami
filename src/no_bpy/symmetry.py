@@ -121,9 +121,7 @@ def region_partners(labels, face_partners):
     return dict(pairs[numpy.argsort(counts, kind="stable")].tolist())
 
 
-def start_symmetric_axis(
-    command, workdir, positions, corners, totals, center, tolerance
-):
+def start_symmetric_axis(command, workdir, mesh, center, tolerance):
     def read(folder):
         words = done_text(folder).split()
         if words == ["none"]:
@@ -138,9 +136,9 @@ def start_symmetric_axis(
             symmetric == 1,
         )
 
-    faces = faces_from_arrays(corners, totals)
+    faces = faces_from_arrays(mesh.corners, mesh.totals)
     flags = _plane_flags(center, tolerance=tolerance)
-    return _start(command, workdir, "mirror-axis", positions, faces, flags, read)
+    return _start(command, workdir, "mirror-axis", mesh.positions, faces, flags, read)
 
 
 def mutual_mirror_partners(command, workdir, positions, center, axis):
@@ -161,9 +159,7 @@ MirroredRegions = namedtuple(
 def symmetric_regions(
     command,
     workdir,
-    positions,
-    corners,
-    totals,
+    mesh,
     labels,
     axis,
     center,
@@ -181,13 +177,13 @@ def symmetric_regions(
             region_count,
         )
 
-    faces = faces_from_arrays(corners, totals)
+    faces = faces_from_arrays(mesh.corners, mesh.totals)
     flags = _plane_flags(center, axis=axis, tolerance=tolerance)
     run = _start(
         command,
         workdir,
         "mirror-regions",
-        positions,
+        mesh.positions,
         faces,
         flags,
         read,
@@ -208,9 +204,7 @@ class FaceHasNoMirror(EngineError):
 def mirrored_uvs(
     command,
     workdir,
-    positions,
-    corners,
-    totals,
+    mesh,
     uvs,
     center,
     axis,
@@ -231,13 +225,13 @@ def mirrored_uvs(
             )
         return values
 
-    faces = faces_from_arrays(corners, totals)
+    faces = faces_from_arrays(mesh.corners, mesh.totals)
     flags = _plane_flags(center, axis=axis, tolerance=tolerance)
     run = _start(
         command,
         workdir,
         "mirror-uvs",
-        positions,
+        mesh.positions,
         faces,
         flags,
         read,

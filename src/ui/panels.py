@@ -18,9 +18,6 @@ class EnginePanel:
         return bool(installed_engines())
 
 
-ICON_BUTTON_SPLIT = 0.85
-
-
 SUCCESS_ICON = "COLORSET_03_VEC"
 FAILED_ICON = "COLORSET_01_VEC"
 
@@ -414,6 +411,9 @@ class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
             # weld = box.row()
             # weld.active = engine.uses_symmetry(props) and engine.supports_plane_glue
             # weld.prop(props, "sym_weld")
+
+
+ICON_BUTTON_SPLIT = 0.85
 
 
 class UVGAMI_PT_grid(EnginePanel, bpy.types.Panel):

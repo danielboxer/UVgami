@@ -24,9 +24,6 @@ FAILED_PREFIX = "failed: "
 STDERR_TAIL_LINES = 10
 CANCEL_CHECK_SECONDS = 0.05
 
-# log files stay locked for a few milliseconds after their process is killed
-LOG_UNLOCK_SECONDS = 0.1
-LOG_UNLOCK_POLL_SECONDS = 0.001
 
 WORKER_PACKAGE = "no_bpy"
 SOURCE_FOLDER = Path(__file__).parents[1]
@@ -34,6 +31,11 @@ SOURCE_FOLDER = Path(__file__).parents[1]
 
 class WorkerError(RuntimeError):
     pass
+
+
+# log files stay locked for a few milliseconds after their process is killed
+LOG_UNLOCK_SECONDS = 0.1
+LOG_UNLOCK_POLL_SECONDS = 0.001
 
 
 def remove_folder(folder):

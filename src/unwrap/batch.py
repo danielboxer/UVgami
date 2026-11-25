@@ -42,6 +42,13 @@ class EngineProcess:
         return text.splitlines()[-STDERR_TAIL_LINES:]
 
     def close(self):
+        # partuv only exits once stdin closes, and open pipes run a many-piece model out of files
+        try:
+            self.process.stdin.close()
+        except OSError:
+            # stdin.close() raises on an exited engine but still closes stdin
+            pass
+        self.process.wait()
         self._stdout.close()
         remove_folder(self._log_dir)
 
@@ -133,13 +140,6 @@ class BatchProcess:
         return self._sent is None or self._sent in self._results
 
     def close(self):
-        try:
-            # partuv exits when its stdin closes
-            self.process.stdin.close()
-        except OSError:
-            # flushing a dead engine's stdin in close raises
-            pass
-        self.process.wait()
         self.engine_process.close()
 
     def should_retry(self, stem):

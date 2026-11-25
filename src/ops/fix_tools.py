@@ -13,6 +13,8 @@ from ..no_bpy import (
     signed_area,
     sorted_pair,
 )
+from ..no_bpy.mesh import faces_from_arrays
+from ..no_bpy.mesh_reads import loop_vertices_and_face_sizes
 from ..proxy import (
     ProxyIslandUVs,
     make_proxy,
@@ -21,7 +23,7 @@ from ..proxy import (
     values_carried_through,
 )
 from ..ui.props import describe_settings, fix_settings
-from ..unwrap.job import ALREADY_RELAXED, IDENTICAL_UNWRAP, AreaUVs, IslandUVs
+from ..unwrap.job import AreaUVs, IslandTarget, IslandUVs
 from ..unwrap.logger import logger
 from ..unwrap.manager import manager
 from ..unwrap.unwrap import ExportData, Unwrap
@@ -29,7 +31,6 @@ from ..utils.io import export_obj, obj_numeric_columns, parse_obj_faces
 from ..utils.mesh import (
     UV_ROUNDING_DIGITS,
     face_uvs,
-    face_vertices,
     loop_uvs,
     mesh_arrays,
     new_bmesh,
@@ -43,8 +44,10 @@ from ..utils.paths import (
 )
 from ..utils.uvgami_tools import tools_command
 
-IslandTarget = namedtuple("IslandTarget", "faces bbox area")
 AreaTargets = namedtuple("AreaTargets", "targets whole_islands hole_rings")
+UnchangedIslandSummary = namedtuple(
+    "UnchangedIslandSummary", ["heading_one", "heading_many", "note_one", "note_many"]
+)
 
 
 class FixError(Exception):
@@ -102,10 +105,10 @@ def target_islands(obj):
     if not selected:
         raise FixError("Select the faces of the islands to fix")
 
-    faces = face_vertices(mesh)
+    corners, totals = loop_vertices_and_face_sizes(mesh)
     uvs = face_uvs(mesh)
     targets = []
-    for group in islands_from_uvs(faces, uvs, faces_by_edge(faces)):
+    for group in islands_from_uvs(corners, totals, loop_uvs(mesh)):
         if selected.isdisjoint(group):
             continue
         points = [uv for face in group for uv in uvs[face]]
@@ -160,8 +163,16 @@ def triangulate_recording_original_faces(temp):
     )
 
 
-def island_unwrap(obj, group, bbox, area, number, input_path, props):
-    temp, _ = face_subset_object(obj, group, "uvgami_island")
+IDENTICAL_UNWRAP = UnchangedIslandSummary(
+    heading_one="The unwrap result was identical",
+    heading_many="The unwrap results were identical",
+    note_one="The unwrap result was identical for 1 island",
+    note_many="The unwrap result was identical for {count} islands",
+)
+
+
+def island_unwrap(obj, island, number, input_path, props):
+    temp, _ = face_subset_object(obj, island.faces, "uvgami_island")
     original_face_of_triangle = triangulate_recording_original_faces(temp)
 
     proxied = props.proxy_mode != "OFF" and make_proxy(temp, proxy_trigger_faces(props))
@@ -172,13 +183,11 @@ def island_unwrap(obj, group, bbox, area, number, input_path, props):
     remove_temp(temp)
 
     job = (
-        ProxyIslandUVs(obj, list(group), bbox, area)
+        ProxyIslandUVs(obj, island)
         if proxied
         else IslandUVs(
             obj,
-            list(group),
-            bbox,
-            area,
+            island,
             original_face_of_triangle=original_face_of_triangle,
             unchanged_summary=IDENTICAL_UNWRAP,
         )
@@ -186,8 +195,8 @@ def island_unwrap(obj, group, bbox, area, number, input_path, props):
     return fix_unwrap(obj, job, name, path)
 
 
-def queue_island(obj, group, bbox, area, number, input_path, props):
-    manager.add(island_unwrap(obj, group, bbox, area, number, input_path, props))
+def queue_island(obj, island, number, input_path, props):
+    manager.add(island_unwrap(obj, island, number, input_path, props))
 
 
 def edge_splits_uv(edge, uv_layer):
@@ -258,9 +267,7 @@ def island_copy(obj, group):
 def queue_nocut(
     obj,
     temp,
-    group,
-    bbox,
-    area,
+    island,
     number,
     input_path,
     *,
@@ -293,9 +300,7 @@ def queue_nocut(
 
     job = IslandUVs(
         obj,
-        list(group),
-        bbox,
-        area,
+        island,
         original_face_of_triangle=original_face_of_triangle,
         mirrored=mirrored,
         unchanged_summary=unchanged_summary,
@@ -311,13 +316,19 @@ def queue_nocut(
     )
 
 
-def queue_relax(obj, group, bbox, area, number, input_path, props):
+ALREADY_RELAXED = UnchangedIslandSummary(
+    heading_one="The island is already fully relaxed",
+    heading_many="The islands are already fully relaxed",
+    note_one="1 island was already fully relaxed",
+    note_many="{count} islands were already fully relaxed",
+)
+
+
+def queue_relax(obj, island, number, input_path, props):
     queue_nocut(
         obj,
-        island_copy(obj, group),
-        group,
-        bbox,
-        area,
+        island_copy(obj, island.faces),
+        island,
         number,
         input_path,
         unchanged_summary=ALREADY_RELAXED,
@@ -353,12 +364,13 @@ def target_areas(obj, rings):
     if not selected:
         raise FixError("Select the faces of the area to fix")
 
-    faces = face_vertices(mesh)
+    corners, totals = loop_vertices_and_face_sizes(mesh)
+    faces = faces_from_arrays(corners, totals)
     uvs = face_uvs(mesh)
     edges = faces_by_edge(faces)
     targets = []
     whole = ring_skipped = 0
-    for group in islands_from_uvs(faces, uvs, edges):
+    for group in islands_from_uvs(corners, totals, loop_uvs(mesh)):
         group_set = set(group)
         island_selected = selected & group_set
         if not island_selected:
@@ -621,16 +633,7 @@ class IslandOperator(FixOperatorMixin):
         targets = target_islands(obj)
 
         def queue_one(index, input_path):
-            target = targets[index]
-            self.queue_target(
-                obj,
-                target.faces,
-                target.bbox,
-                target.area,
-                index + 1,
-                input_path,
-                props,
-            )
+            self.queue_target(obj, targets[index], index + 1, input_path, props)
 
         queue_targets(engine, engine_ctx, obj, len(targets), queue_one)
         self.report({"INFO"}, f"{self.verb} {len(targets)} island(s)")
@@ -670,26 +673,28 @@ class UVGAMI_OT_combine_islands(FixOperatorMixin, bpy.types.Operator):
         if len(targets) < 2:
             raise FixError("Select faces on at least two islands")
 
-        group = sorted({face for target in targets for face in target.faces})
         boxes = [target.bbox for target in targets]
-        bbox = (
-            min(box[0] for box in boxes),
-            min(box[1] for box in boxes),
-            max(box[2] for box in boxes),
-            max(box[3] for box in boxes),
+        combined = IslandTarget(
+            faces=sorted({face for target in targets for face in target.faces}),
+            bbox=(
+                min(box[0] for box in boxes),
+                min(box[1] for box in boxes),
+                max(box[2] for box in boxes),
+                max(box[3] for box in boxes),
+            ),
+            area=sum(target.area for target in targets),
         )
-        area = sum(target.area for target in targets)
 
         # the lite build has no no_bpy.combine
         from ..no_bpy.combine import combined_seams
 
         def queue_one(index, input_path):
-            temp = island_copy(obj, group)
+            temp = island_copy(obj, combined.faces)
             try:
                 seams = combined_seams(
                     tools_command(),
                     get_extension_dir_path() / "combine",
-                    *mesh_arrays(temp.data),
+                    mesh_arrays(temp.data),
                     numpy.round(loop_uvs(temp.data), UV_ROUNDING_DIGITS),
                 )
                 path = unused_input_path(
@@ -699,15 +704,11 @@ class UVGAMI_OT_combine_islands(FixOperatorMixin, bpy.types.Operator):
             except Exception:
                 remove_temp(temp)
                 raise
-            from_scratch = island_unwrap(
-                obj, group, bbox, area, index + 1, input_path, props
-            )
+            from_scratch = island_unwrap(obj, combined, index + 1, input_path, props)
             queue_nocut(
                 obj,
                 temp,
-                group,
-                bbox,
-                area,
+                combined,
                 index + 1,
                 input_path,
                 unwrap_if_relax_fails=from_scratch,

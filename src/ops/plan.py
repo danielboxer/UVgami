@@ -9,7 +9,7 @@ from ..engines import active_engine
 from ..engines.optcuts import SURFACE_MODES
 from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..no_bpy import SURFACE_MODE_CODES, EngineError
-from ..no_bpy.mesh import face_starts, lowest_index_part_labels
+from ..no_bpy.mesh import MeshArrays, face_starts, lowest_index_part_labels
 from ..no_bpy.preseed import SegmentRegions, classify_job
 from ..no_bpy.segmentation import edge_face_pairs
 from ..no_bpy.worker import WorkerError, cached_worker
@@ -66,7 +66,6 @@ REGION_COLORS = (
 )
 HOVERED_PART_COLOR = (1.0, 0.9, 0.1, 0.25)
 PAINTED_COLOR = (1.0, 0.0, 0.0, 0.7)
-TIMER_SECONDS = 0.1
 ORGANIC = SURFACE_MODE_CODES["ORGANIC"]
 HARD = SURFACE_MODE_CODES["HARD"]
 
@@ -188,7 +187,7 @@ class PlanRun:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            *mesh_arrays(mesh),
+            mesh_arrays(mesh),
             surface_modes(mesh, unset_mode),
         )
 
@@ -201,7 +200,7 @@ class PlanRun:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            *mesh_arrays(mesh),
+            mesh_arrays(mesh),
             numpy.full(
                 len(mesh.polygons), SURFACE_MODE_CODES["AUTO"], dtype=numpy.int64
             ),
@@ -217,7 +216,7 @@ class PlanRun:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            *mesh_arrays(mesh),
+            mesh_arrays(mesh),
             surface_modes(mesh, self.engine.proxy_surface_mode(self.props)),
         )
 
@@ -227,9 +226,7 @@ class PlanRun:
         result = self.worker.result()
         if self.engine.splits_regions(self.props):
             _, segments = mirror_segmentation(
-                self.local_positions,
-                self.corners,
-                self.totals,
+                MeshArrays(self.local_positions, self.corners, self.totals),
                 result,
                 symmetry,
             )
@@ -659,6 +656,9 @@ def _draw_status(header, context):
 
 def _draw_loading_status(header, context):
     draw_status_hints(header.layout, [("Cancel", ["EVENT_ESC"])], context)
+
+
+TIMER_SECONDS = 0.1
 
 
 class UVGAMI_OT_plan(bpy.types.Operator):

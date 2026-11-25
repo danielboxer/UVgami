@@ -17,7 +17,7 @@ COMBINE_FAILURES = {
 }
 
 
-def combined_seams(command, workdir, positions, corners, totals, corner_uvs):
+def combined_seams(command, workdir, mesh, corner_uvs):
     def read(data):
         take = packed_reader(data)
         status, seam_count = take(INTEGER, 2)
@@ -26,7 +26,7 @@ def combined_seams(command, workdir, positions, corners, totals, corner_uvs):
         return take(INTEGER, 2 * int(seam_count)).reshape(-1, 2)
 
     arrays = [
-        *packed_mesh_arrays(positions, corners, totals),
+        *packed_mesh_arrays(mesh),
         numpy.asarray(corner_uvs, dtype=FLOAT).reshape(-1),
     ]
     return poll_run(start_packed(command, workdir, "combine-seams", arrays, read), None)

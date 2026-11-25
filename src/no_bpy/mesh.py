@@ -3,6 +3,8 @@ import itertools
 
 import numpy
 
+MeshArrays = collections.namedtuple("MeshArrays", "positions corners totals")
+
 
 def sorted_pair(a, b):
     return (a, b) if a < b else (b, a)
@@ -58,21 +60,6 @@ COLLAPSED_UV_AREA = 1e-8
 
 def uvs_collapsed_to_points(polygons):
     return sum(abs(signed_area(polygon)) for polygon in polygons) < COLLAPSED_UV_AREA
-
-
-def islands_between_seams(faces, seams, edges):
-    parent = list(range(len(faces)))
-
-    for key, owners in edges.items():
-        if len(owners) == 2 and key not in seams:
-            a, b = find_root(parent, owners[0]), find_root(parent, owners[1])
-            if a != b:
-                parent[a] = b
-
-    members = collections.defaultdict(list)
-    for face_index in range(len(faces)):
-        members[find_root(parent, face_index)].append(face_index)
-    return list(members.values())
 
 
 def undirected_edge_keys(tail, head):
@@ -133,6 +120,22 @@ def lowest_index_part_labels(count, edges):
     return label
 
 
+def parts_from_labels(labels):
+    order = numpy.argsort(labels, kind="stable")
+    starts = numpy.flatnonzero(numpy.diff(labels[order], prepend=-1))
+    return [part.tolist() for part in numpy.split(order, starts)[1:]]
+
+
+def islands_between_seams(faces, seams, edges):
+    joined = [
+        owners for key, owners in edges.items() if len(owners) == 2 and key not in seams
+    ]
+    labels = lowest_index_part_labels(
+        len(faces), numpy.array(joined, dtype=numpy.int64).reshape(-1, 2)
+    )
+    return parts_from_labels(labels)
+
+
 def edge_tears(tail_vertices, head_vertices, tail_uvs, head_uvs, tolerance):
     low_first = (tail_vertices < head_vertices)[:, None]
     at_low = numpy.where(low_first, tail_uvs, head_uvs)
@@ -157,8 +160,30 @@ def torn_interior_edges(faces, corner_uvs, tolerance=0.0):
     return edge_tears(corners, corners[following], uvs, uvs[following], tolerance)
 
 
-def islands_from_uvs(faces, uvs, edges):
-    return islands_between_seams(faces, torn_interior_edges(faces, uvs), edges)
+# uvs of loops on one vertex differ by float noise
+SEAM_TOLERANCE = 1e-6
+
+
+def islands_from_uvs(corners, totals, corner_uvs):
+    following = next_corners_in_face(totals)
+    heads = corners[following]
+    keys = undirected_edge_keys(corners, heads)
+    order = numpy.argsort(keys, kind="stable")
+    starts = numpy.flatnonzero(numpy.diff(keys[order], prepend=-1))
+    shared = starts[numpy.diff(starts, append=len(keys)) == 2]
+    first = order[shared]
+    second = order[shared + 1]
+    low_first = (corners < heads)[:, None]
+    at_low = numpy.where(low_first, corner_uvs, corner_uvs[following])
+    at_high = numpy.where(low_first, corner_uvs[following], corner_uvs)
+    welded = numpy.all(
+        numpy.abs(at_low[first] - at_low[second]) <= SEAM_TOLERANCE, axis=1
+    ) & numpy.all(numpy.abs(at_high[first] - at_high[second]) <= SEAM_TOLERANCE, axis=1)
+    face_of_corner = numpy.repeat(numpy.arange(len(totals), dtype=numpy.int64), totals)
+    joined = numpy.stack(
+        [face_of_corner[first[welded]], face_of_corner[second[welded]]], axis=1
+    )
+    return parts_from_labels(lowest_index_part_labels(len(totals), joined))
 
 
 def boxes_overlap(boxes):

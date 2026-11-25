@@ -12,12 +12,15 @@ from ..hard_surface import (
     apply_seams_except_faces,
 )
 from ..no_bpy import fit_uvs_keeping_area, same_island_shape, sorted_pair
+from ..no_bpy.mesh import undirected_edge_keys
 from ..no_bpy.uv_transfer import TransferError, transfer_exact_job
 from ..no_bpy.worker import WorkerProcess
 from ..symmetry import start_symmetry_check
+from ..utils.io import joined_obj_meshes, read_obj_mesh
 from ..utils.mesh import (
     activate_uv_layer,
     check_exists,
+    edge_vertex_pairs,
     in_object_mode,
     loop_uvs,
     loop_vertices_and_face_sizes,
@@ -27,7 +30,7 @@ from ..utils.mesh import (
     world_positions,
 )
 from .logger import logger
-from .objfile import merge_obj_files, read_split_vertices
+from .objfile import read_split_vertices
 
 TransferReport = namedtuple(
     "TransferReport",
@@ -36,13 +39,14 @@ TransferReport = namedtuple(
 )
 
 MergedOutput = namedtuple(
-    "MergedOutput", ["path", "added_edges", "vertex_counts", "unsplit_vertex_of"]
+    "MergedOutput", ["mesh", "added_edges", "vertex_counts", "unsplit_vertex_of"]
 )
 
 
 def merge_outputs(unwraps):
+    meshes = [read_obj_mesh(unwrap.output_path.read_text()) for unwrap in unwraps]
     # optcuts appends a copy of each vertex it splits at a bowtie or a non-manifold edge
-    vertex_counts = merge_obj_files([unwrap.output_path for unwrap in unwraps])
+    vertex_counts = [len(mesh.positions) for mesh in meshes]
 
     added_edges = []
     unsplit_vertex_of = list(range(sum(vertex_counts)))
@@ -56,25 +60,8 @@ def merge_outputs(unwraps):
         offset += vertex_count
 
     return MergedOutput(
-        unwraps[0].output_path, added_edges, vertex_counts, unsplit_vertex_of
+        joined_obj_meshes(meshes), added_edges, vertex_counts, unsplit_vertex_of
     )
-
-
-UnchangedIslandSummary = namedtuple(
-    "UnchangedIslandSummary", ["heading_one", "heading_many", "note_one", "note_many"]
-)
-ALREADY_RELAXED = UnchangedIslandSummary(
-    heading_one="The island is already fully relaxed",
-    heading_many="The islands are already fully relaxed",
-    note_one="1 island was already fully relaxed",
-    note_many="{count} islands were already fully relaxed",
-)
-IDENTICAL_UNWRAP = UnchangedIslandSummary(
-    heading_one="The unwrap result was identical",
-    heading_many="The unwrap results were identical",
-    note_one="The unwrap result was identical for 1 island",
-    note_many="The unwrap result was identical for {count} islands",
-)
 
 
 class Result(Enum):
@@ -111,9 +98,6 @@ def _carries_seam(edge, uv_layer):
     return False
 
 
-REMOVE_EDGE_ERROR = "Error removing added edge"
-
-
 def folded_polygons(mesh):
     triangle_count = len(mesh.loop_triangles)
     loops = numpy.empty(triangle_count * 3, dtype=numpy.int64)
@@ -133,29 +117,34 @@ def folded_polygons(mesh):
     return numpy.flatnonzero(has_negative & has_positive)
 
 
+REMOVE_EDGE_ERROR = "Error removing added edge"
+
+
 class Preserve:
     def finish(self, output, merged):
+        unsplit = numpy.asarray(merged.unsplit_vertex_of, dtype=numpy.int64)
+        pairs = unsplit[edge_vertex_pairs(output.data)]
+        keys = undirected_edge_keys(pairs[:, 0], pairs[:, 1])
+        order = numpy.argsort(keys, kind="stable")
+        sorted_keys = keys[order]
+        added = numpy.asarray(merged.added_edges, dtype=numpy.int64).reshape(-1, 2)
+        wanted = undirected_edge_keys(added[:, 0], added[:, 1])
+        slots = (numpy.searchsorted(sorted_keys, wanted, side="right") - 1).clip(min=0)
+        found = sorted_keys[slots] == wanted
+        if not found.all():
+            errors = logger.get_latest().errors
+            if not errors or errors[-1] != REMOVE_EDGE_ERROR:
+                logger.add_error(REMOVE_EDGE_ERROR)
+
         bm = new_bmesh(output)
         uv_layer = bm.loops.layers.uv.active
-        unsplit = merged.unsplit_vertex_of
-        edges = {
-            sorted_pair(
-                unsplit[edge.verts[0].index], unsplit[edge.verts[1].index]
-            ): edge
-            for edge in bm.edges
-        }
-
-        dissolve_edges = []
-        for a, b in merged.added_edges:
-            edge = edges.get(sorted_pair(a, b))
-            if edge is None:
-                errors = logger.get_latest().errors
-                if not errors or errors[-1] != REMOVE_EDGE_ERROR:
-                    logger.add_error(REMOVE_EDGE_ERROR)
-                continue
+        bm.edges.ensure_lookup_table()
+        dissolve_edges = [
+            bm.edges[index]
+            for index in order[slots[found]].tolist()
             # optcuts never cuts locked edges unless the input uv map has a seam there
-            if not _carries_seam(edge, uv_layer):
-                dissolve_edges.append(edge)
+            if not _carries_seam(bm.edges[index], uv_layer)
+        ]
         dissolved_pairs = [
             (edge.verts[0].index, edge.verts[1].index) for edge in dissolve_edges
         ]
@@ -421,6 +410,9 @@ def apply_island_uvs_and_seams(data, faces, uvs, seams):
     data.update()
 
 
+IslandTarget = namedtuple("IslandTarget", "faces bbox area")
+
+
 class IslandUVs(TransferUVs):
     repack_input = False
     allows_missing_pieces = False
@@ -428,18 +420,14 @@ class IslandUVs(TransferUVs):
     def __init__(
         self,
         input_mesh,
-        faces,
-        bbox,
-        area,
+        island,
         *,
         original_face_of_triangle,
         mirrored=False,
         unchanged_summary=None,
     ):
         super().__init__(input_mesh)
-        self.faces = faces
-        self.bbox = bbox
-        self.area = area
+        self.island = island
         self.original_face_of_triangle = original_face_of_triangle
         self.mirrored = mirrored
         self.unchanged_summary = unchanged_summary
@@ -456,7 +444,11 @@ class IslandUVs(TransferUVs):
         matrix = target.matrix_world
 
         used = sorted(
-            {vertex for face in self.faces for vertex in data.polygons[face].vertices}
+            {
+                vertex
+                for face in self.island.faces
+                for vertex in data.polygons[face].vertices
+            }
         )
         self.orig_vert = used
         local = {vertex: index for index, vertex in enumerate(used)}
@@ -465,7 +457,7 @@ class IslandUVs(TransferUVs):
         corners = []
         self.loop_counts = []
         base = 0
-        for face in self.faces:
+        for face in self.island.faces:
             polygon = data.polygons[face]
             self.loop_base[face] = base
             self.loop_counts.append(polygon.loop_total)
@@ -486,7 +478,7 @@ class IslandUVs(TransferUVs):
         polygons = target.data.polygons
         loops = [
             polygons[face].loop_start + corner
-            for index, face in enumerate(self.faces)
+            for index, face in enumerate(self.island.faces)
             for corner in range(self.loop_counts[index])
         ]
         new_uvs = numpy.array([plan.loop_uvs[loop] for loop in range(len(loops))])
@@ -500,13 +492,15 @@ class IslandUVs(TransferUVs):
         for index, count in enumerate(self.loop_counts):
             parts = plan.split_faces.get(index)
             if parts is None:
-                base = self.loop_base[self.faces[index]]
+                base = self.loop_base[self.island.faces[index]]
                 polygons.append(
                     [plan.loop_uvs[base + corner] for corner in range(count)]
                 )
             else:
                 polygons.extend(part_uvs for _, part_uvs in parts)
-        _move_plan_uvs(plan, fit_uvs_keeping_area(polygons, self.area, self.bbox))
+        _move_plan_uvs(
+            plan, fit_uvs_keeping_area(polygons, self.island.area, self.island.bbox)
+        )
 
     def _apply(self, target, plan):
         self._fit(plan)
@@ -514,19 +508,19 @@ class IslandUVs(TransferUVs):
         seams = island_edges_on_mesh(self.orig_vert, plan.seam_edges)
 
         split_faces = {
-            self.faces[face]: parts for face, parts in plan.split_faces.items()
+            self.island.faces[face]: parts for face, parts in plan.split_faces.items()
         }
         if split_faces:
-            interior = edges_inside_faces(data, self.faces)
+            interior = edges_inside_faces(data, self.island.faces)
             self._apply_island_splits(target, plan, split_faces, seams, interior)
             return len(plan.split_faces)
 
         uvs = [
             plan.loop_uvs[self.loop_base[face] + corner]
-            for index, face in enumerate(self.faces)
+            for index, face in enumerate(self.island.faces)
             for corner in range(self.loop_counts[index])
         ]
-        apply_island_uvs_and_seams(data, self.faces, numpy.array(uvs), seams)
+        apply_island_uvs_and_seams(data, self.island.faces, numpy.array(uvs), seams)
         return 0
 
     def _apply_island_splits(self, input_mesh, plan, split_faces, seams, interior):
@@ -536,7 +530,7 @@ class IslandUVs(TransferUVs):
 
         original_vertex = self.orig_vert
         to_split = []
-        for face_index in self.faces:
+        for face_index in self.island.faces:
             face = bm.faces[face_index]
             parts = split_faces.get(face_index)
             if parts is None:
@@ -565,9 +559,7 @@ class AreaUVs(IslandUVs):
     def __init__(self, input_mesh, faces, pins, *, original_face_of_triangle, mirrored):
         super().__init__(
             input_mesh,
-            faces,
-            None,
-            None,
+            IslandTarget(faces, bbox=None, area=None),
             original_face_of_triangle=original_face_of_triangle,
             mirrored=mirrored,
         )

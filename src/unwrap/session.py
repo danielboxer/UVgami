@@ -11,7 +11,6 @@ from ..guides import painted_weight_by_vertex
 from ..no_bpy import (
     EngineError,
     boxes_overlap,
-    faces_by_edge,
     island_layout,
     islands_from_uvs,
 )
@@ -101,16 +100,7 @@ def normalize_uvs(mesh):
     loop_vertices, totals = loop_vertices_and_face_sizes(mesh)
     starts = loop_starts(mesh)
     coords = loop_uvs(mesh)
-
-    vert_list = loop_vertices.tolist()
-    uv_list = coords.tolist()
-    faces = []
-    uvs = []
-    for start, total in zip(starts.tolist(), totals.tolist()):
-        faces.append(tuple(vert_list[start : start + total]))
-        uvs.append(uv_list[start : start + total])
-
-    groups = islands_from_uvs(faces, uvs, faces_by_edge(faces))
+    groups = islands_from_uvs(loop_vertices, totals, coords)
 
     following = next_corners_in_face(totals)
     cross = coords[:, 0] * coords[following, 1] - coords[following, 0] * coords[:, 1]
@@ -147,12 +137,14 @@ def normalize_uvs(mesh):
     mesh.update()
 
 
-def discard_session_pieces(temp_collection, unwraps):
+def discard_session_pieces(session_number, temp_collection, unwraps):
     # undo past the session start removes the collection datablock
     if check_exists(temp_collection):
         for piece in list(temp_collection.objects):
             bpy.data.objects.remove(piece, do_unlink=True)
         bpy.data.collections.remove(temp_collection)
+    if session_number != manager.session_number:
+        return
     manager.finished_adding()
     for unwrap in unwraps:
         if unwrap.result is None and not unwrap.is_exported:
@@ -163,8 +155,9 @@ TICK_BUDGET = 0.033
 
 
 class InputExporter:
-    def __init__(self, engine, pieces, start_objects, temp_collection):
+    def __init__(self, engine, pieces, start_objects, temp_collection, session_number):
         self.engine = engine
+        self.session_number = session_number
         self.pieces = pieces
         self.remaining = deque(pieces)
         self.start_objects = start_objects
@@ -175,8 +168,7 @@ class InputExporter:
         if bpy.context.mode != "OBJECT":
             return 0.2
 
-        if self.pieces and not manager.is_active:
-            manager.finished_adding()
+        if self.session_number != manager.session_number:
             for obj, _ in self.remaining:
                 bpy.data.objects.remove(obj, do_unlink=True)
             bpy.data.collections.remove(self.temp_collection)
@@ -197,7 +189,9 @@ class InputExporter:
         except Exception as error:
             handle_start_error(error, self.start_objects)
             discard_session_pieces(
-                self.temp_collection, [unwrap for _, unwrap in self.pieces]
+                self.session_number,
+                self.temp_collection,
+                [unwrap for _, unwrap in self.pieces],
             )
             return None
 
@@ -420,6 +414,7 @@ class SessionBuilder:
         self.piece_unwrap = {}
         self.pending = None
         self.cancelled = set()
+        self.session_number = manager.session_number
         self.preparing = {
             entry.copy: Preparing(
                 entry.name, functools.partial(self.cancel_object, entry.copy)
@@ -436,15 +431,17 @@ class SessionBuilder:
             return self._advance()
         except Exception as error:
             handle_start_error(error, self.start_objects)
-            discard_session_pieces(self.temp_collection, self.piece_unwrap.values())
-            for entry in self.preparing.values():
-                manager.drop_preparing(entry)
-            self.preparing.clear()
+            discard_session_pieces(
+                self.session_number, self.temp_collection, self.piece_unwrap.values()
+            )
+            for obj in list(self.preparing):
+                self._drop_preparing(obj)
             return None
 
     def _drop_preparing(self, obj):
         entry = self.preparing.pop(obj, None)
-        if entry is not None:
+        # end_session clears the manager's list
+        if entry is not None and self.session_number == manager.session_number:
             manager.drop_preparing(entry)
 
     def cancel_object(self, obj):
@@ -561,7 +558,7 @@ class SessionBuilder:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            *mesh_arrays(obj.data),
+            mesh_arrays(obj.data),
             surface_modes(obj.data, self.engine.proxy_surface_mode(manager.props)),
         )
         return self._wait(
@@ -593,9 +590,7 @@ class SessionBuilder:
             logger.add_error(f"{self.inputs[obj].name}: segmentation failed, {error}")
             return self._start_preseed(obj, symmetry)
         symmetry, segmentation = mirror_segmentation(
-            *mesh_arrays(obj.data),
-            segmentation,
-            symmetry,
+            mesh_arrays(obj.data), segmentation, symmetry
         )
         has_proxy_parts = self.inputs[obj].proxy_parts is not None
         if has_proxy_parts and self.engine.classifies_for_proxy_alone(manager.props):
@@ -914,6 +909,7 @@ class SessionBuilder:
             pieces=self.pieces,
             start_objects=self.start_objects,
             temp_collection=self.temp_collection,
+            session_number=self.session_number,
         )
         bpy.app.timers.register(exporter.tick)
         return None

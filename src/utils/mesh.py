@@ -7,7 +7,13 @@ import bpy
 import mathutils
 import numpy
 
-from ..no_bpy.mesh import split_per_face, transform_positions, undirected_edge_keys
+from ..no_bpy.mesh import (
+    MeshArrays,
+    faces_from_arrays,
+    split_per_face,
+    transform_positions,
+    undirected_edge_keys,
+)
 from ..no_bpy.mesh_reads import (
     loop_totals,
     loop_vertices_and_face_sizes,
@@ -22,11 +28,7 @@ def new_bmesh(obj):
 
 
 def face_vertices(mesh):
-    corners, totals = loop_vertices_and_face_sizes(mesh)
-    return split_per_face(corners.tolist(), totals.tolist())
-
-
-MeshArrays = namedtuple("MeshArrays", "positions corners totals")
+    return faces_from_arrays(*loop_vertices_and_face_sizes(mesh))
 
 
 def mesh_arrays(mesh):

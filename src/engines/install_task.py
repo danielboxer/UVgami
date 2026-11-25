@@ -19,8 +19,6 @@ def idle_task_state():
 task_state = idle_task_state()
 
 
-INSTALL_AREAS = ("PREFERENCES", "VIEW_3D", "IMAGE_EDITOR")
-
 DOWNLOADED_MESSAGE = "Engine downloaded"
 DELETED_MESSAGE = "Engine deleted"
 DELETE_DESCRIPTION = "Delete the engine"
@@ -73,6 +71,9 @@ def _run_task(task):
         task_state["error"] = str(error)
     finally:
         task_state["running"] = False
+
+
+INSTALL_AREAS = ("PREFERENCES", "VIEW_3D", "IMAGE_EDITOR")
 
 
 class InstallTask:

@@ -15,9 +15,6 @@ from .mesh import (
 
 Strip = namedtuple("Strip", "faces crossed_edges")
 Slice = namedtuple("Slice", "strip plane_distances length")
-COARSE_TILT_DEGREES = range(0, 180, 30)
-FINE_TILT_DEGREES = 10
-SLICE_START_CELLS_PER_REGION = 300
 
 
 def _unit(vector):
@@ -60,6 +57,9 @@ class PlaneDistances(dict):
             + (point[2] - origin[2]) * direction[2]
         )
         return distance
+
+
+SLICE_START_CELLS_PER_REGION = 300
 
 
 class EdgeLoops:
@@ -334,6 +334,10 @@ class FaceTreeRegion:
         ]
 
 
+COARSE_TILT_DEGREES = range(0, 180, 30)
+FINE_TILT_DEGREES = 10
+
+
 class LoopRegion(FaceTreeRegion):
     def __init__(self, edge_loops, in_region, face_pairs):
         super().__init__(edge_loops, in_region, face_pairs)
@@ -586,10 +590,6 @@ def loop_side(region, loop):
     return region.faces[numpy.sort(far_side)]
 
 
-# flat patches score 1 and hemisphere caps 2
-MINIMUM_CAP_TO_SPANNED_AREA = 1.5
-
-
 def untouching_loops(loops, lengths):
     vertex_sets = [set(loop) for loop in loops]
     touching = [
@@ -610,6 +610,10 @@ def untouching_loops(loops, lengths):
         kept.append(loops[chosen])
         remaining -= touching[chosen] | {chosen}
     return kept
+
+
+# flat patches score 1 and hemisphere caps 2
+MINIMUM_CAP_TO_SPANNED_AREA = 1.5
 
 
 def drawn_loops(edge_loops, region):

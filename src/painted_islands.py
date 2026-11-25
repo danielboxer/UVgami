@@ -36,7 +36,7 @@ def outline_work(obj, painted, symmetry):
         painted_outline_job,
         tools_command(),
         get_extension_dir_path() / "paint",
-        *mesh_arrays(obj.data),
+        mesh_arrays(obj.data),
         painted,
         plane,
     )
@@ -55,7 +55,7 @@ def flatten_work(obj, painted):
         painted_flatten_job,
         tools_command(),
         get_extension_dir_path() / "paint",
-        *mesh_arrays(obj.data),
+        mesh_arrays(obj.data),
         painted,
     )
 

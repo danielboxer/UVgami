@@ -14,13 +14,6 @@ GRID_GAP = 8
 
 EDITOR_BACKGROUND = 0.22
 
-WIRE_WIDTH = 1.0
-WIRE_OUTLINE_WIDTH = 3.0
-# blender's uv edge core color
-WIRE_COLOR = (0.54, 0.54, 0.54)
-# wires over triangles this small cover the colors
-WIRE_HIDDEN_PIXELS = 3.0
-WIRE_FULL_PIXELS = 10.0
 
 _handler = None
 _text_handler = None
@@ -204,6 +197,15 @@ def clear_snapshot():
     global _wire_batches, _fill_batch
     _wire_batches = []
     _fill_batch = None
+
+
+WIRE_WIDTH = 1.0
+WIRE_OUTLINE_WIDTH = 3.0
+# blender's uv edge core color
+WIRE_COLOR = (0.54, 0.54, 0.54)
+# wires over triangles this small cover the colors
+WIRE_HIDDEN_PIXELS = 3.0
+WIRE_FULL_PIXELS = 10.0
 
 
 def _draw():

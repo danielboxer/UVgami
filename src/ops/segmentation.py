@@ -28,16 +28,11 @@ from ..utils.mesh import (
     vertex_position_array,
 )
 from .plan_drawing import (
-    BORDER_COLOR,
-    HOVER_COLOR,
     LINE_NUDGE,
     LINE_WIDTH,
     Shape,
     shape_batch,
 )
-
-OFF_BORDER_COLOR = (0.35, 0.35, 0.35, 0.45)
-BORDER_PICK_PIXELS = 30
 
 LoopCandidate = namedtuple("LoopCandidate", "relabeled_faces vertices edges shape")
 NO_LOOPS = ()
@@ -51,6 +46,12 @@ def closest_points_on_segments(starts, ends, point):
     along = ((point - starts) * directions).sum(axis=1)
     along = numpy.clip(along / (directions**2).sum(axis=1), 0, 1)
     return starts + along[:, None] * directions
+
+
+BORDER_COLOR = (0.05, 0.05, 0.05, 1.0)
+HOVER_COLOR = (1.0, 0.9, 0.1, 1.0)
+OFF_BORDER_COLOR = (0.35, 0.35, 0.35, 0.45)
+BORDER_PICK_PIXELS = 30
 
 
 class RegionEditor:

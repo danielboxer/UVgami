@@ -3,7 +3,13 @@ from dataclasses import dataclass, field
 
 import numpy
 
-from .mesh import faces_from_arrays, find_root, signed_area, torn_interior_edges
+from .mesh import (
+    SEAM_TOLERANCE,
+    faces_from_arrays,
+    find_root,
+    signed_area,
+    torn_interior_edges,
+)
 
 
 @dataclass
@@ -214,9 +220,6 @@ def _weld_overlaps(parts, part_output_faces, anchor, welded_uvs, layout, repack)
                 if crosses_moved and _is_ccw(p, q, m1) != _is_ccw(p, q, m2):
                     return True
     return False
-
-
-SEAM_TOLERANCE = 1e-6
 
 
 def transfer_exact(

@@ -4,7 +4,7 @@ import bmesh
 import numpy
 from mathutils.kdtree import KDTree
 
-from .no_bpy.mesh import bounding_box_diagonal
+from .no_bpy.mesh import MeshArrays, bounding_box_diagonal
 from .no_bpy.segmentation import segment_job, stored_segment_job
 
 # from .no_bpy.segmentation import split_loop_job, split_region_job
@@ -87,8 +87,7 @@ def segment_work(
             stored_segment_job,
             segment_command,
             get_extension_dir_path() / "segment",
-            positions,
-            *loop_vertices_and_face_sizes(mesh),
+            MeshArrays(positions, *loop_vertices_and_face_sizes(mesh)),
             surface_modes(mesh, unset_mode),
             *stored,
         )
@@ -96,8 +95,7 @@ def segment_work(
         segment_job,
         segment_command,
         get_extension_dir_path() / "segment",
-        positions,
-        *loop_vertices_and_face_sizes(mesh),
+        MeshArrays(positions, *loop_vertices_and_face_sizes(mesh)),
         surface_modes(mesh, unset_mode),
         face_values(mesh, KEEP_ATTRIBUTE) != 0,
         fine_cut=fine_cut,

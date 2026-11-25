@@ -5,7 +5,12 @@ import mathutils
 import numpy
 
 from .guides import painted_weight_by_vertex
-from .no_bpy.mesh import bounding_box_diagonal, face_starts, transform_positions
+from .no_bpy.mesh import (
+    MeshArrays,
+    bounding_box_diagonal,
+    face_starts,
+    transform_positions,
+)
 from .no_bpy.proxy import TransferMirror
 from .no_bpy.symmetry import (
     FaceHasNoMirror,
@@ -106,9 +111,9 @@ def start_mesh_symmetric_axis(mesh, center, tolerance):
     command = tools_command()
     arrays = mesh_arrays(mesh)
     return CachedTask(
-        (start_symmetric_axis.__name__, command, *arrays, center, tolerance),
+        (start_symmetric_axis.__name__, command, arrays, center, tolerance),
         lambda: start_symmetric_axis(
-            command, mirror_workdir(), *arrays, center, tolerance
+            command, mirror_workdir(), arrays, center, tolerance
         ),
     )
 
@@ -194,7 +199,7 @@ def start_symmetry_check(engine, mesh, painted):
     return SymmetryCheck(engine, mesh, painted)
 
 
-def mirror_segmentation(positions, corners, totals, segmentation, symmetry):
+def mirror_segmentation(mesh, segmentation, symmetry):
     mirrored = symmetry is not None and symmetry.kind in ("BISECT", "WHOLE")
     if not mirrored or not segmentation.border_edges or segmentation.hand_edited:
         return symmetry, segmentation
@@ -203,9 +208,7 @@ def mirror_segmentation(positions, corners, totals, segmentation, symmetry):
         return symmetric_regions(
             tools_command(),
             mirror_workdir(),
-            positions,
-            corners,
-            totals,
+            mesh,
             labels,
             symmetry.axis,
             symmetry.center,
@@ -339,9 +342,11 @@ class MirrorUVs:
             coords = mirrored_uvs(
                 tools_command(),
                 mirror_workdir(),
-                transform_positions(vertex_position_array(mesh), local),
-                corners,
-                totals,
+                MeshArrays(
+                    transform_positions(vertex_position_array(mesh), local),
+                    corners,
+                    totals,
+                ),
                 loop_uvs(mesh),
                 self.center,
                 self.axis,

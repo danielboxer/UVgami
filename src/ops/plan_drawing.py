@@ -6,8 +6,6 @@ import numpy
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
-BORDER_COLOR = (0.05, 0.05, 0.05, 1.0)
-HOVER_COLOR = (1.0, 0.9, 0.1, 1.0)
 AXIS_COLORS = {
     "X": (1.0, 0.23, 0.33),
     "Y": (0.54, 0.83, 0.0),

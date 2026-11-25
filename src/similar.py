@@ -30,11 +30,6 @@ def rigid_fit(source, target):
 # duplicates coincide to float precision after pca alignment
 MATCH_CELL = 1e-4
 
-SPREAD_TOLERANCE = 1e-3
-
-# pca axes in a plane are arbitrary when their eigenvalues are closer than this
-DEGENERATE_GAP = 1e-2
-
 
 class _Piece:
     def __init__(self, obj):
@@ -109,6 +104,10 @@ def _plane_alignments(representative, piece, plane, unique, cell):
                 yield aligned
 
 
+# pca axes in a plane are arbitrary when their eigenvalues are closer than this
+DEGENERATE_GAP = 1e-2
+
+
 def _alignments(representative, piece, cell):
     scale = representative.spread[2]
     low_gap = (representative.spread[1] - representative.spread[0]) / scale
@@ -141,6 +140,9 @@ def _face_keys(totals, corners):
         )
         start += total
     return sorted(keys)
+
+
+SPREAD_TOLERANCE = 1e-3
 
 
 def _twin_matrix(representative, piece):

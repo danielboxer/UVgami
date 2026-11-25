@@ -2,8 +2,7 @@ import bpy
 
 from ..unwrap.job import Result
 from ..unwrap.manager import manager
-from ..unwrap.objfile import merge_obj_files
-from ..utils.io import import_obj
+from ..utils.io import import_obj, joined_obj_meshes, mesh_object, read_obj_mesh
 from ..utils.mesh import mark_not_unwrapped
 from ..utils.ui import count_label, tag_redraw
 
@@ -90,8 +89,8 @@ class UVGAMI_OT_stop(bpy.types.Operator):
         paths = [unwrap.path for unwrap in group if unwrap.path.is_file()]
         if not paths:
             return
-        merge_obj_files(paths)
-        merged_obj = import_obj(paths[0])
+        meshes = [read_obj_mesh(path.read_text()) for path in paths]
+        merged_obj = mesh_object(group[0].input_name, joined_obj_meshes(meshes))
         mark_not_unwrapped(merged_obj, "Stopped", group[0].input_name)
         manager.moved_to_invalid = True
 

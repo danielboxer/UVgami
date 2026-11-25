@@ -8,25 +8,6 @@ from ..engines.optcuts.install import PROXY_MODE_DEFAULT
 from ..utils.paths import get_addon_id
 from ..utils.ui import is_non_default, only_active
 
-UNWRAP_TIMEOUT_DEFAULT_MINUTES = 60
-
-# blender requires a dynamic enum's item strings to stay referenced
-_ENGINE_ITEMS = {
-    engine.id: (engine.id, engine.label, engine.description, engine.enum_value)
-    for engine in ENGINES.values()
-}
-
-
-# blender prints a warning on every redraw when an enum has no items
-NO_ENGINE_ITEM = ("NONE", "No engine installed", "", 0)
-
-PRIORITY_LABELS = {
-    "LESS_STRETCH": "Less Stretch",
-    "BALANCED": "Balanced",
-    "FEWER_SEAMS": "Fewer Seams",
-}
-
-
 IconAndLabel = namedtuple("IconAndLabel", "icon label")
 
 SETTING_ICONS_AND_LABELS = {
@@ -47,6 +28,13 @@ SETTING_ICONS_AND_LABELS = {
 def _setting_entry(props, path, *, supported):
     icon, label = SETTING_ICONS_AND_LABELS[path]
     return icon, label, path, supported and is_non_default(props, path)
+
+
+PRIORITY_LABELS = {
+    "LESS_STRETCH": "Less Stretch",
+    "BALANCED": "Balanced",
+    "FEWER_SEAMS": "Fewer Seams",
+}
 
 
 def _priority_entry(props):
@@ -106,6 +94,15 @@ def fix_settings(props):
     )
 
 
+# blender requires a dynamic enum's item strings to stay referenced
+_ENGINE_ITEMS = {
+    engine.id: (engine.id, engine.label, engine.description, engine.enum_value)
+    for engine in ENGINES.values()
+}
+# blender prints a warning on every redraw when an enum has no items
+NO_ENGINE_ITEM = ("NONE", "No engine installed", "", 0)
+
+
 def _engine_items(self, context):
     installed = installed_engines()
     if not installed:
@@ -123,6 +120,9 @@ def _engine_get(self):
 
 def _engine_set(self, value):
     self["engine"] = value
+
+
+UNWRAP_TIMEOUT_DEFAULT_MINUTES = 60
 
 
 class UVGAMI_PG_properties(bpy.types.PropertyGroup):

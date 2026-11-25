@@ -159,16 +159,51 @@ def parse_obj_faces(text):
     )
 
 
-def import_obj(path, name=""):
-    text = path.read_text()
+ObjMesh = namedtuple("ObjMesh", "positions uvs faces")
 
-    if not name:
-        name_match = re.search(r"(?m)^[og] (.*)$", text)
-        name = name_match.group(1).strip() if name_match else path.stem
 
-    positions = obj_numeric_columns(text, "v", 3)
-    uvs = obj_numeric_columns(text, "vt", 2)
-    faces = parse_obj_faces(text)
+def read_obj_mesh(text):
+    return ObjMesh(
+        obj_numeric_columns(text, "v", 3),
+        obj_numeric_columns(text, "vt", 2),
+        parse_obj_faces(text),
+    )
+
+
+def joined_obj_meshes(meshes):
+    has_uvs = any(len(mesh.uvs) for mesh in meshes)
+    if has_uvs:
+        # faces without vt point at uv 0, so a piece without uvs gets one
+        meshes = [
+            mesh if len(mesh.uvs) else mesh._replace(uvs=numpy.zeros((1, 2)))
+            for mesh in meshes
+        ]
+    vertex_counts = numpy.array([len(mesh.positions) for mesh in meshes])
+    uv_counts = numpy.array([len(mesh.uvs) for mesh in meshes])
+    faces = ObjFaces(
+        numpy.concatenate([mesh.faces.totals for mesh in meshes]),
+        numpy.concatenate(
+            [
+                mesh.faces.loop_vertices + offset
+                for mesh, offset in zip(meshes, face_starts(vertex_counts).tolist())
+            ]
+        ),
+        numpy.concatenate(
+            [
+                mesh.faces.loop_uv_indices + offset
+                for mesh, offset in zip(meshes, face_starts(uv_counts).tolist())
+            ]
+        ),
+    )
+    return ObjMesh(
+        numpy.concatenate([mesh.positions for mesh in meshes]),
+        numpy.concatenate([mesh.uvs for mesh in meshes]),
+        faces,
+    )
+
+
+def mesh_object(name, obj_mesh):
+    positions, uvs, faces = obj_mesh
     totals = faces.totals
 
     # bpy.ops.wm.obj_import changes selection, the active object and undo
@@ -188,9 +223,17 @@ def import_obj(path, name=""):
     mesh.update(calc_edges=True)
     mesh.validate()
 
-    imported_obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(imported_obj)
-    return imported_obj
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def import_obj(path, name=""):
+    text = path.read_text()
+    if not name:
+        name_match = re.search(r"(?m)^[og] (.*)$", text)
+        name = name_match.group(1).strip() if name_match else path.stem
+    return mesh_object(name, read_obj_mesh(text))
 
 
 def print_stdin(process, line):

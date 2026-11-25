@@ -154,13 +154,6 @@ class Unwrap:
         self.stop_process()
         if self.process is None:
             return
-        # without this a model with many pieces runs out of open files
-        try:
-            self.process.stdin.close()
-        except OSError:
-            # stdin.close() raises on an exited engine but still closes stdin
-            pass
-        self.process.wait()
         self._engine_process.close()
 
     def get_stderr_tail(self):

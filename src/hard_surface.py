@@ -7,15 +7,14 @@ from .no_bpy.island_repair import finish_uvs
 from .no_bpy.mesh import corners_of_faces, undirected_edge_keys
 from .no_bpy.worker import WorkerProcess
 from .utils.mesh import (
+    UV_ROUNDING_DIGITS,
     activate_uv_layer,
     edge_vertex_pairs,
-    face_uvs,
     loop_starts,
     loop_totals,
     loop_uvs,
     mesh_arrays,
     set_loop_uvs,
-    vertex_positions,
 )
 from .utils.paths import get_extension_dir_path
 from .utils.uvgami_tools import tools_command
@@ -101,7 +100,7 @@ def preseed_work(
         tools_command(),
         optcuts_run(engine_args),
         get_extension_dir_path() / "preseed",
-        *mesh_arrays(mesh),
+        mesh_arrays(mesh),
         weights,
         plane,
         surface_modes,
@@ -121,14 +120,13 @@ def _apply_preseed(mesh, result):
     return True
 
 
-def finish_hard_surface(obj, faces, ranges):
+def finish_hard_surface(obj, ranges):
     mesh = obj.data
     finished = finish_uvs(
         tools_command(),
         get_extension_dir_path() / "repair",
-        vertex_positions(mesh),
-        faces,
-        face_uvs(mesh),
+        mesh_arrays(mesh),
+        numpy.round(loop_uvs(mesh), UV_ROUNDING_DIGITS),
         ranges,
     )
     if not len(finished.faces):
