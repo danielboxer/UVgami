@@ -90,7 +90,8 @@ class UVGAMI_OT_stop(bpy.types.Operator):
         paths = [unwrap.path for unwrap in group if unwrap.path.is_file()]
         if not paths:
             return
-        merged_obj = import_obj(merge_obj_files(paths))
+        merge_obj_files(paths)
+        merged_obj = import_obj(paths[0])
         mark_not_unwrapped(merged_obj, "Stopped", group[0].input_name)
         manager.moved_to_invalid = True
 

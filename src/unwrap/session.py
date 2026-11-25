@@ -350,7 +350,6 @@ class InputExporter:
             "material_indices": material_indices.tolist(),
             "vertex_groups": vertex_groups,
             "face_smooth": face_smooth.tolist(),
-            "vertex_count": len(obj.data.vertices),
             "shading_modifiers": get_shading_modifiers(obj),
             "overrides": read_overrides(obj.data),
             "painted_faces": painted_faces(obj.data),

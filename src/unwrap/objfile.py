@@ -32,6 +32,7 @@ def _offset_face(line, offsets):
 
 def merge_obj_files(paths):
     offsets = _count_elements(paths[0])
+    vertex_counts = [offsets[0]]
     with paths[0].open("a") as out:
         for obj_path in paths[1:]:
             counts = [0, 0, 0]
@@ -47,5 +48,18 @@ def merge_obj_files(paths):
                     slot = _element_slot(line)
                     if slot is not None:
                         counts[slot] += 1
+            vertex_counts.append(counts[0])
             offsets = [offset + count for offset, count in zip(offsets, counts)]
-    return paths[0]
+    return vertex_counts
+
+
+def split_vertices_path(output_path):
+    return output_path.with_name(f"{output_path.stem}_split_vertices")
+
+
+def read_split_vertices(output_path):
+    path = split_vertices_path(output_path)
+    # optcuts writes the file only when it split a vertex
+    if not path.is_file():
+        return []
+    return [tuple(map(int, line.split())) for line in path.read_text().splitlines()]

@@ -82,7 +82,7 @@ def selected_faces(mesh):
     return {face for face in selected if uv_select.data[face].value}
 
 
-def fix_unwrap(obj, job, name, path, vertex_count, *, unwrap_if_relax_fails=None):
+def fix_unwrap(obj, job, name, path, *, unwrap_if_relax_fails=None):
     unwrap = Unwrap(
         name=name,
         input_name=name,
@@ -90,9 +90,7 @@ def fix_unwrap(obj, job, name, path, vertex_count, *, unwrap_if_relax_fails=None
         transfer_uvs_job=job,
         unwrap_if_relax_fails=unwrap_if_relax_fails,
     )
-    unwrap.export = ExportData(
-        origin=obj.matrix_world.translation.copy(), vertex_count=vertex_count
-    )
+    unwrap.export = ExportData(origin=obj.matrix_world.translation.copy())
     return unwrap
 
 
@@ -171,7 +169,6 @@ def island_unwrap(obj, group, bbox, area, number, input_path, props):
     name = f"{obj.name}_island_{number}"
     path = unused_input_path(input_path, name, manager.claimed_paths())
     export_obj(temp, path, export_uv=False)
-    vertex_count = len(temp.data.vertices)
     remove_temp(temp)
 
     job = (
@@ -186,7 +183,7 @@ def island_unwrap(obj, group, bbox, area, number, input_path, props):
             unchanged_summary=IDENTICAL_UNWRAP,
         )
     )
-    return fix_unwrap(obj, job, name, path, vertex_count)
+    return fix_unwrap(obj, job, name, path)
 
 
 def queue_island(obj, group, bbox, area, number, input_path, props):
@@ -292,7 +289,6 @@ def queue_nocut(
     path = unused_input_path(input_path, name, manager.claimed_paths())
     export_obj(temp, path, export_uv=True)
     write_fixed_sidecar(path, [], nocut=True)
-    vertex_count = len(temp.data.vertices)
     remove_temp(temp)
 
     job = IslandUVs(
@@ -310,7 +306,6 @@ def queue_nocut(
             job,
             name,
             path,
-            vertex_count,
             unwrap_if_relax_fails=unwrap_if_relax_fails,
         )
     )
@@ -550,7 +545,6 @@ def queue_area(obj, patch, border, number, input_path, *, nocut):
     export_obj(temp, path, export_uv=True)
     local = {vertex: index for index, vertex in enumerate(used)}
     write_fixed_sidecar(path, [local[vertex] for vertex in sorted(border)], nocut=nocut)
-    vertex_count = len(temp.data.vertices)
     remove_temp(temp)
 
     job = AreaUVs(
@@ -560,7 +554,7 @@ def queue_area(obj, patch, border, number, input_path, *, nocut):
         original_face_of_triangle=original_face_of_triangle,
         mirrored=mirrored,
     )
-    manager.add(fix_unwrap(obj, job, name, path, vertex_count))
+    manager.add(fix_unwrap(obj, job, name, path))
 
 
 def optcuts_for_fixes():

@@ -29,7 +29,7 @@ from ..utils.mesh import (
 from ..utils.paths import clear_io_dir, get_io_dir_paths, get_preferences
 from ..utils.ui import popup, set_status, switch_solid_color, tag_redraw
 from .batch import BatchProcess, last_meaningful_line
-from .job import Join, Result, TransferReport
+from .job import Join, Result, TransferReport, merge_outputs
 from .logger import logger
 from .progress_bar import IDLE_PROGRESS, progress_bar
 
@@ -487,11 +487,8 @@ class UnwrapManager:
             is_group = isinstance(item, Join)
             unwrap = item.finished[-1] if is_group else item
             try:
-                if is_group and len(item.finished) > 1:
-                    path, added_edges = item.finish()
-                else:
-                    path, added_edges = unwrap.output_path, unwrap.export.added_edges
-                self._import_and_finalize(unwrap, path, added_edges)
+                merged = merge_outputs(item.finished if is_group else [item])
+                self._import_and_finalize(unwrap, merged)
                 # without this undo push, a ctrl z mid-session discards the result
                 if self._running or self._queue or self.pieces_still_arriving:
                     bpy.ops.ed.undo_push(message="UVgami Unwrap")
@@ -517,10 +514,10 @@ class UnwrapManager:
             tag_redraw()
         self.record_result(unwrap, Result.FINISHED)
 
-    def _import_and_finalize(self, unwrap, path, added_edges):
+    def _import_and_finalize(self, unwrap, merged):
         props = self.props
 
-        output = import_obj(path, f"{unwrap.input_name}_unwrapped")
+        output = import_obj(merged.path, f"{unwrap.input_name}_unwrapped")
         export = unwrap.export
         pieces = unwrap.join_job.finished if unwrap.join_job is not None else [unwrap]
 
@@ -547,7 +544,7 @@ class UnwrapManager:
             None,
         )
         if preserve_job is not None:
-            preserve_job.finish(output, added_edges)
+            preserve_job.finish(output, merged)
 
         if unwrap.hide_job is not None:
             unwrap.hide_job.finish()
@@ -556,15 +553,10 @@ class UnwrapManager:
         if symmetrize_job is not None:
             symmetric = numpy.concatenate(
                 [
-                    numpy.full(piece.export.vertex_count, piece.symmetric)
-                    for piece in pieces
+                    numpy.full(vertex_count, piece.symmetric)
+                    for piece, vertex_count in zip(pieces, merged.vertex_counts)
                 ]
             )
-            if len(symmetric) != len(output.data.vertices):
-                raise RuntimeError(
-                    f"the output has {len(output.data.vertices)} vertices"
-                    f" for {len(symmetric)} exported"
-                )
             symmetrize_job.finish(output, unwrap.matrix, symmetric)
 
         if any(piece.preseeded for piece in pieces):
@@ -587,7 +579,7 @@ class UnwrapManager:
         if props.pack_after_unwrap:
             self._pack_output_objects.append(output)
 
-        self._restore_vertex_groups(pieces, output)
+        self._restore_vertex_groups(pieces, output, merged)
 
         # vertex groups restore by index, and the weld renumbers vertices
         weld_job = unwrap.segment_weld_job
@@ -734,20 +726,25 @@ class UnwrapManager:
             )
         write_painted_faces(output.data, painted)
 
-    def _restore_vertex_groups(self, pieces, output):
+    def _restore_vertex_groups(self, pieces, output, merged):
         combined = {}
         offset = 0
-        for piece in pieces:
+        for piece, vertex_count in zip(pieces, merged.vertex_counts):
             for name, (indices, weights) in piece.export.vertex_groups.items():
                 combined.setdefault(name, []).append((indices + offset, weights))
-            offset += piece.export.vertex_count
+            offset += vertex_count
 
+        unsplit_vertex_of = numpy.array(merged.unsplit_vertex_of, dtype=numpy.int64)
         vertex_count = len(output.data.vertices)
         for name, parts in combined.items():
             indices = numpy.concatenate([indices for indices, _ in parts])
             weights = numpy.concatenate([weights for _, weights in parts])
             inside = indices < vertex_count
-            indices, weights = indices[inside], weights[inside]
+            weight_of_vertex = numpy.full(vertex_count, numpy.nan)
+            weight_of_vertex[indices[inside]] = weights[inside]
+            weight_of_vertex = weight_of_vertex[unsplit_vertex_of]
+            indices = numpy.flatnonzero(~numpy.isnan(weight_of_vertex))
+            weights = weight_of_vertex[indices]
             # group.add calls per vertex are slow on a dense mesh
             order = numpy.argsort(weights, kind="stable")
             values, starts = numpy.unique(weights[order], return_index=True)

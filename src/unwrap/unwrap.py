@@ -18,7 +18,6 @@ ExportData = collections.namedtuple(
     "ExportData",
     [
         "origin",
-        "vertex_count",
         "materials",
         "added_edges",
         "material_indices",

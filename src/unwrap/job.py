@@ -27,13 +27,38 @@ from ..utils.mesh import (
     world_positions,
 )
 from .logger import logger
-from .objfile import merge_obj_files
+from .objfile import merge_obj_files, read_split_vertices
 
 TransferReport = namedtuple(
     "TransferReport",
     ["applied", "split_count", "detail", "reason", "unchanged"],
     defaults=("", False),
 )
+
+MergedOutput = namedtuple(
+    "MergedOutput", ["path", "added_edges", "vertex_counts", "unsplit_vertex_of"]
+)
+
+
+def merge_outputs(unwraps):
+    # optcuts appends a copy of each vertex it splits at a bowtie or a non-manifold edge
+    vertex_counts = merge_obj_files([unwrap.output_path for unwrap in unwraps])
+
+    added_edges = []
+    unsplit_vertex_of = list(range(sum(vertex_counts)))
+    offset = 0
+    for unwrap, vertex_count in zip(unwraps, vertex_counts):
+        added_edges.extend(
+            (a + offset, b + offset) for a, b in unwrap.export.added_edges
+        )
+        for copy, source in read_split_vertices(unwrap.output_path):
+            unsplit_vertex_of[offset + copy] = offset + source
+        offset += vertex_count
+
+    return MergedOutput(
+        unwraps[0].output_path, added_edges, vertex_counts, unsplit_vertex_of
+    )
+
 
 UnchangedIslandSummary = namedtuple(
     "UnchangedIslandSummary", ["heading_one", "heading_many", "note_one", "note_many"]
@@ -109,14 +134,20 @@ def folded_polygons(mesh):
 
 
 class Preserve:
-    def finish(self, output, added_edges):
+    def finish(self, output, merged):
         bm = new_bmesh(output)
         uv_layer = bm.loops.layers.uv.active
-        edges = {(edge.verts[0].index, edge.verts[1].index): edge for edge in bm.edges}
+        unsplit = merged.unsplit_vertex_of
+        edges = {
+            sorted_pair(
+                unsplit[edge.verts[0].index], unsplit[edge.verts[1].index]
+            ): edge
+            for edge in bm.edges
+        }
 
         dissolve_edges = []
-        for a, b in added_edges:
-            edge = edges.get((a, b)) or edges.get((b, a))
+        for a, b in merged.added_edges:
+            edge = edges.get(sorted_pair(a, b))
             if edge is None:
                 errors = logger.get_latest().errors
                 if not errors or errors[-1] != REMOVE_EDGE_ERROR:
@@ -173,20 +204,6 @@ class Join:
 
     def is_settled(self):
         return self.reported == self.expected
-
-    def finish(self):
-        unwraps = self.finished
-
-        path = merge_obj_files([u.output_path for u in unwraps])
-
-        added_edges = []
-        offset = 0
-        for unwrap in unwraps:
-            export = unwrap.export
-            added_edges.extend((a + offset, b + offset) for a, b in export.added_edges)
-            offset += export.vertex_count
-
-        return path, added_edges
 
 
 class HideInput:

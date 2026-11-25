@@ -1,10 +1,12 @@
 import collections
 import itertools
+import shutil
 
 import numpy
 
 from .no_bpy.mesh import NEIGHBOR_CELLS, bounding_box_diagonal, transform_positions
 from .no_bpy.mesh_reads import loop_vertices_and_face_sizes, vertex_position_array
+from .unwrap.objfile import split_vertices_path
 
 MATCH_TOLERANCE = 1e-4
 
@@ -254,3 +256,6 @@ def write_twin_output(source_path, target_path, matrix):
         else:
             lines.append(line)
     target_path.write_text("".join(lines))
+    split_vertices = split_vertices_path(source_path)
+    if split_vertices.is_file():
+        shutil.copyfile(split_vertices, split_vertices_path(target_path))
