@@ -234,6 +234,28 @@ def fit_uvs_keeping_area(polygons, area, box):
     return scale_into_box_center(points, box, (area / new_area) ** 0.5)
 
 
+UNCHANGED_MOVE_PER_ISLAND_SIZE = 1e-3
+
+
+def same_island_shape(before, after):
+    before_offsets = before - before.mean(axis=0)
+    after_offsets = after - after.mean(axis=0)
+    after_offsets *= numpy.sqrt((before_offsets**2).sum() / (after_offsets**2).sum())
+    dot = (after_offsets * before_offsets).sum()
+    cross = (
+        after_offsets[:, 0] * before_offsets[:, 1]
+        - after_offsets[:, 1] * before_offsets[:, 0]
+    ).sum()
+    angle = numpy.arctan2(cross, dot)
+    cos, sin = numpy.cos(angle), numpy.sin(angle)
+    turned = after_offsets @ numpy.array([[cos, sin], [-sin, cos]])
+    tolerance = (before.max(axis=0) - before.min(axis=0)).max() * (
+        UNCHANGED_MOVE_PER_ISLAND_SIZE
+    )
+    distances = numpy.linalg.norm(turned - before_offsets, axis=1)
+    return bool((distances <= tolerance).all())
+
+
 def transform_positions(positions, matrix):
     matrix = numpy.asarray(matrix)
     return positions @ matrix[:3, :3].T + matrix[:3, 3]

@@ -2,7 +2,7 @@
 import functools
 import multiprocessing
 import time
-from collections import deque, namedtuple
+from collections import Counter, deque, namedtuple
 
 import bpy
 import mathutils
@@ -104,6 +104,7 @@ class UnwrapManager:
         self.transfer_uv_fail_detail = ""
         self.transfer_uv_reason_known = False
         self.transfer_uv_split_count = 0
+        self.unchanged_islands = Counter()
         self.error_code = 0
         self.error_stderr = ""
         self.error_messages = []
@@ -636,6 +637,8 @@ class UnwrapManager:
         input_mesh = job.input_mesh
         if report.applied:
             self.transfer_uv_split_count += report.split_count
+            if report.unchanged:
+                self.unchanged_islands[job.unchanged_summary] += 1
             if pack_index is not None and job.repack_input:
                 self._pack_output_objects[pack_index] = input_mesh
             replacement = job.replacement
@@ -859,7 +862,17 @@ class UnwrapManager:
 
             finished, invalid = counts[Result.FINISHED], counts[Result.INVALID]
             cancelled, stopped = counts[Result.CANCELLED], counts[Result.STOPPED]
-            if finished and invalid:
+            all_unchanged = (
+                len(self.unchanged_islands) == 1
+                and sum(self.unchanged_islands.values()) == finished
+                and not (invalid or stopped or cancelled or had_error)
+            )
+            if all_unchanged:
+                (summary,) = self.unchanged_islands
+                lines.append(
+                    summary.heading_one if finished == 1 else summary.heading_many
+                )
+            elif finished and invalid:
                 lines.append(f"{invalid} of {finished + invalid} parts failed")
             elif finished and stopped:
                 lines.append(f"{stopped} of {finished + stopped} parts stopped")
@@ -871,6 +884,11 @@ class UnwrapManager:
                 lines.append("UV unwrap stopped")
             else:
                 lines.append("UV unwrap failed")
+
+            if not all_unchanged:
+                for summary, count in self.unchanged_islands.items():
+                    note = summary.note_many.format(count=count)
+                    lines.append(summary.note_one if count == 1 else note)
 
             if invalid:
                 logger.add_error("Some meshes failed to unwrap")

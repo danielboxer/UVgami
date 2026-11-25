@@ -21,7 +21,7 @@ from ..proxy import (
     values_carried_through,
 )
 from ..ui.props import describe_settings, fix_settings
-from ..unwrap.job import AreaUVs, IslandUVs
+from ..unwrap.job import ALREADY_RELAXED, IDENTICAL_UNWRAP, AreaUVs, IslandUVs
 from ..unwrap.logger import logger
 from ..unwrap.manager import manager
 from ..unwrap.unwrap import ExportData, Unwrap
@@ -183,6 +183,7 @@ def island_unwrap(obj, group, bbox, area, number, input_path, props):
             bbox,
             area,
             original_face_of_triangle=original_face_of_triangle,
+            unchanged_summary=IDENTICAL_UNWRAP,
         )
     )
     return fix_unwrap(obj, job, name, path, vertex_count)
@@ -258,7 +259,16 @@ def island_copy(obj, group):
 
 
 def queue_nocut(
-    obj, temp, group, bbox, area, number, input_path, *, unwrap_if_relax_fails=None
+    obj,
+    temp,
+    group,
+    bbox,
+    area,
+    number,
+    input_path,
+    *,
+    unwrap_if_relax_fails=None,
+    unchanged_summary=None,
 ):
     layer = temp.data.uv_layers.active
     total = 0.0
@@ -292,6 +302,7 @@ def queue_nocut(
         area,
         original_face_of_triangle=original_face_of_triangle,
         mirrored=mirrored,
+        unchanged_summary=unchanged_summary,
     )
     manager.add(
         fix_unwrap(
@@ -306,7 +317,16 @@ def queue_nocut(
 
 
 def queue_relax(obj, group, bbox, area, number, input_path, props):
-    queue_nocut(obj, island_copy(obj, group), group, bbox, area, number, input_path)
+    queue_nocut(
+        obj,
+        island_copy(obj, group),
+        group,
+        bbox,
+        area,
+        number,
+        input_path,
+        unchanged_summary=ALREADY_RELAXED,
+    )
 
 
 def flatten_along_seams(temp, seams, engine, engine_ctx, path):

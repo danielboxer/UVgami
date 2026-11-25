@@ -9,6 +9,7 @@ from .mesh import (
     island_layout,
     islands_between_seams,
     islands_from_uvs,
+    same_island_shape,
     signed_area,
     sorted_pair,
     torn_interior_edges,
@@ -40,6 +41,7 @@ __all__ = [
     "fit_uvs_keeping_area",
     "fit_uvs_into_box",
     "islands_from_uvs",
+    "same_island_shape",
     "torn_interior_edges",
     "uvs_collapsed_to_points",
 ]

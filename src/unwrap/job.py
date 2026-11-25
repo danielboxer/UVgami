@@ -11,7 +11,7 @@ from ..hard_surface import (
     apply_loop_uvs,
     apply_seams_except_faces,
 )
-from ..no_bpy import fit_uvs_keeping_area, sorted_pair
+from ..no_bpy import fit_uvs_keeping_area, same_island_shape, sorted_pair
 from ..no_bpy.uv_transfer import TransferError, transfer_exact_job
 from ..no_bpy.worker import WorkerProcess
 from ..symmetry import start_symmetry_check
@@ -30,7 +30,25 @@ from .logger import logger
 from .objfile import merge_obj_files
 
 TransferReport = namedtuple(
-    "TransferReport", ["applied", "split_count", "detail", "reason"], defaults=("",)
+    "TransferReport",
+    ["applied", "split_count", "detail", "reason", "unchanged"],
+    defaults=("", False),
+)
+
+UnchangedIslandSummary = namedtuple(
+    "UnchangedIslandSummary", ["heading_one", "heading_many", "note_one", "note_many"]
+)
+ALREADY_RELAXED = UnchangedIslandSummary(
+    heading_one="The island is already fully relaxed",
+    heading_many="The islands are already fully relaxed",
+    note_one="1 island was already fully relaxed",
+    note_many="{count} islands were already fully relaxed",
+)
+IDENTICAL_UNWRAP = UnchangedIslandSummary(
+    heading_one="The unwrap result was identical",
+    heading_many="The unwrap results were identical",
+    note_one="The unwrap result was identical for 1 island",
+    note_many="The unwrap result was identical for {count} islands",
 )
 
 
@@ -240,6 +258,12 @@ class Transfer:
         if len(self.target.data.loops) != self.loop_count:
             # undo during a run replaces the mesh
             return self._fail("mesh changed during the unwrap")
+        if in_object_mode(self.target, self._matches_target, self.target, result):
+            bpy.data.objects.remove(self.output, do_unlink=True)
+            self._show()
+            return TransferReport(
+                applied=True, split_count=0, detail="", unchanged=True
+            )
         split_count = in_object_mode(self.target, self._apply, self.target, result)
         bpy.data.objects.remove(self.output, do_unlink=True)
         self._show()
@@ -261,6 +285,9 @@ class Transfer:
 
     def _target(self, input_mesh):
         return input_mesh
+
+    def _matches_target(self, target, result):
+        return False
 
     def _discard_start_extras(self):
         pass
@@ -390,6 +417,7 @@ class IslandUVs(TransferUVs):
         *,
         original_face_of_triangle,
         mirrored=False,
+        unchanged_summary=None,
     ):
         super().__init__(input_mesh)
         self.faces = faces
@@ -397,6 +425,7 @@ class IslandUVs(TransferUVs):
         self.area = area
         self.original_face_of_triangle = original_face_of_triangle
         self.mirrored = mirrored
+        self.unchanged_summary = unchanged_summary
         self.orig_vert = []
         self.loop_base = {}
         self.loop_counts = []
@@ -433,6 +462,20 @@ class IslandUVs(TransferUVs):
             **output_mesh_data(output),
             "original_face_of_output_face": self.original_face_of_triangle,
         }
+
+    def _matches_target(self, target, plan):
+        if self.unchanged_summary is None or plan.split_faces:
+            return False
+        polygons = target.data.polygons
+        loops = [
+            polygons[face].loop_start + corner
+            for index, face in enumerate(self.faces)
+            for corner in range(self.loop_counts[index])
+        ]
+        new_uvs = numpy.array([plan.loop_uvs[loop] for loop in range(len(loops))])
+        if self.mirrored:
+            new_uvs[:, 0] *= -1
+        return same_island_shape(loop_uvs(target.data)[loops], new_uvs)
 
     def _fit(self, plan):
         self._unmirror(plan)
