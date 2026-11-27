@@ -164,7 +164,8 @@ def set_snapshot(uv_positions, uv_indices):
     edges = _triangle_edges(triangles)
     if _is_quad_diagonal is not None and len(_is_quad_diagonal) == len(edges):
         edges = edges[~_is_quad_diagonal]
-    edges = numpy.unique(edges, axis=0)
+    edge_keys = undirected_edge_keys(edges[:, 0], edges[:, 1])
+    edges = edges[numpy.unique(edge_keys, return_index=True)[1]]
     # island = _island_of_vertex(edges, len(co))
     # co = _pack_islands(co, island, island.max() + 1)
     _wire_batches = _wire_batches_by_edge_length(co, edges)

@@ -2,6 +2,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import numpy
+
 from ..no_bpy.worker import (
     DONE_PREFIX,
     FAILED_PREFIX,
@@ -12,6 +14,9 @@ from ..no_bpy.worker import (
     STDOUT_NAME,
     remove_folder,
 )
+
+SNAPSHOT_BEGIN = "visual_begin:\n"
+SNAPSHOT_END = "visual_end:\n"
 
 
 class EngineProcess:
@@ -30,12 +35,27 @@ class EngineProcess:
                 env=env,
             )
         self._stdout = stdout_path.open("rb")
-        self._unfinished_line = b""
+        self._unread = b""
 
     def read_lines(self):
-        data = self._unfinished_line + self._stdout.read()
-        *lines, self._unfinished_line = data.split(b"\n")
-        return [line.decode(errors="replace").rstrip("\r") + "\n" for line in lines]
+        data = self._unread + self._stdout.read()
+        complete = data.rfind(b"\n") + 1
+        self._unread = data[complete:]
+        text = data[:complete].decode(errors="replace").replace("\r\n", "\n")
+        unfinished = text.rfind(SNAPSHOT_BEGIN)
+        if unfinished != -1 and text.find(SNAPSHOT_END, unfinished) == -1:
+            self._unread = text[unfinished:].encode() + self._unread
+            text = text[:unfinished]
+        lines = []
+        start = 0
+        # a snapshot stays one item, a python loop over its lines takes about 15 ms
+        while (begin := text.find(SNAPSHOT_BEGIN, start)) != -1:
+            end = text.find(SNAPSHOT_END, begin) + len(SNAPSHOT_END)
+            lines.extend(line + "\n" for line in text[start:begin].split("\n")[:-1])
+            lines.append(text[begin:end])
+            start = end
+        lines.extend(line + "\n" for line in text[start:].split("\n")[:-1])
+        return lines
 
     def stderr_tail(self):
         text = self._stderr_path.read_text(errors="replace")
@@ -65,7 +85,6 @@ def last_meaningful_line(tail):
 class EngineOutput:
     def __init__(self, sink=None):
         self.sink = sink
-        self._in_visual = False
 
     def feed(self, line):
         sink = self.sink
@@ -73,23 +92,18 @@ class EngineOutput:
             return
         if line.startswith(PROGRESS_PREFIX):
             sink.progress_data.append(line.removeprefix(PROGRESS_PREFIX))
-        elif line == "visual_begin:\n":
-            sink.uv_co.clear()
-            sink.uv_indices.clear()
-            sink.is_uv_data_ready = False
-            self._in_visual = True
-        elif line == "visual_end:\n":
+        elif line.startswith(SNAPSHOT_BEGIN):
+            body = line.removeprefix(SNAPSHOT_BEGIN).removesuffix(SNAPSHOT_END)
+            triangles_start = ("\n" + body).find("\nf ")
+            if triangles_start == -1:
+                triangles_start = len(body)
+            uv_text = body[:triangles_start].replace("vt ", " ")
+            triangle_text = body[triangles_start:].replace("f ", " ")
+            uvs = numpy.fromstring(uv_text, dtype=numpy.float32, sep=" ")
+            triangles = numpy.fromstring(triangle_text, dtype=numpy.int32, sep=" ")
+            sink.uv_co = uvs.reshape(-1, 2)
+            sink.uv_indices = triangles.reshape(-1, 3)
             sink.is_uv_data_ready = True
-            self._in_visual = False
-        elif self._in_visual:
-            if line.startswith("vt"):
-                numbers = line[3:].split()
-                sink.uv_co.append((float(numbers[0]), float(numbers[1])))
-            elif line.startswith("f"):
-                numbers = line[2:].split()
-                sink.uv_indices.append(
-                    (int(numbers[0]), int(numbers[1]), int(numbers[2]))
-                )
 
 
 class BatchProcess:

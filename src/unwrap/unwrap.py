@@ -90,8 +90,8 @@ class Unwrap:
         self.batch_process = None
         self.viewing = False
         self.progress_data = collections.deque()
-        self.uv_co = collections.deque()
-        self.uv_indices = collections.deque()
+        self.uv_co = None
+        self.uv_indices = None
         self.is_uv_data_ready = False
         self.is_stopped = False
         self.progress_changed_at = None
@@ -216,11 +216,9 @@ class Unwrap:
     def update_viewer(self):
         manager.engine.request_snapshot(self.process)
         if self.is_uv_data_ready:
-            uvs = list(self.uv_co)
-            triangles = list(self.uv_indices)
             self.is_uv_data_ready = False
-            if uvs and triangles:
-                set_snapshot(uvs, triangles)
+            if len(self.uv_co) and len(self.uv_indices):
+                set_snapshot(self.uv_co, self.uv_indices)
                 tag_redraw(("WINDOW",))
 
     def cleanup(self):
