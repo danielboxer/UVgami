@@ -33,9 +33,9 @@ Add this repository URL: `https://uvgami.com/index.json` in Blender
 
 UVgami has three unwrapping engines, see the [docs](https://uvgami.com/docs/blender/#engines) for more info:
 
-- OptCuts (CPU): [OptCuts](https://github.com/liminchen/OptCuts) by Minchen Li et al. ([paper](https://www.cs.ubc.ca/labs/imager/tr/2018/OptCuts/))
+- OptCuts (CPU): [OptCuts](https://doi.org/10.1145/3272127.3275042) by Minchen Li et al.
 - xatlas (CPU): [xatlas](https://github.com/jpcy/xatlas) by Jonathan Young
-- PartUV: [PartUV](https://github.com/EricWang12/PartUV) by Zhaoning Wang et al. ([paper](https://arxiv.org/abs/2511.16659)). PartUV AI segmentation can't be used commercially (NVIDIA license)
+- PartUV: [PartUV](https://doi.org/10.1145/3757377.3763843) by Zhaoning Wang et al. PartUV AI segmentation can't be used commercially (NVIDIA license)
 
 ## License
 
