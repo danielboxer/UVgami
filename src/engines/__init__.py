@@ -33,10 +33,6 @@ class Engine:
     supports_material_seams = False
     has_install_controls = False
 
-    @property
-    def supports_weights(self):
-        return self.supports_guided or self.supports_painted_islands
-
     def describe(self):
         return self.label
 

@@ -119,7 +119,6 @@ class PartuvEngine(CachedUpdateNotice, Engine):
     supports_proxy = True
     supports_keep_quads = True
     supports_material_seams = True
-    supports_painted_islands = True
     property_group = UVGAMI_PG_partuv
     has_install_controls = True
     install_owner = "partuv"

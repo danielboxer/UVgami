@@ -772,7 +772,7 @@ class SessionBuilder:
         from ..painted_islands import flatten_work
 
         return self._wait(
-            flatten_work(obj, painted),
+            flatten_work(obj, painted, manager.props.priority),
             obj,
             "painted flatten",
             functools.partial(
