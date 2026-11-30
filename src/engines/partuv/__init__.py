@@ -295,6 +295,7 @@ class PartuvEngine(CachedUpdateNotice, Engine):
             3: EngineFailure("PartUV could not start", moves_to_invalid=False),
             4: EngineFailure("PartUV failed on this mesh", moves_to_invalid=True),
             5: EngineFailure("PartUV produced invalid output", moves_to_invalid=True),
+            6: EngineFailure("Zero Area Faces", moves_to_invalid=True),
         }.get(code) or super().describe_failure(code)
 
     def stop(self, process, ctx):

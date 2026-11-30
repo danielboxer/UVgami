@@ -34,6 +34,7 @@ class XatlasEngine(XatlasInstall):
             2: EngineFailure("Invalid input mesh", moves_to_invalid=True),
             3: EngineFailure("Invalid geometry", moves_to_invalid=True),
             4: EngineFailure("Unwrap failed", moves_to_invalid=True),
+            5: EngineFailure("Zero Area Faces", moves_to_invalid=True),
         }.get(code) or super().describe_failure(code)
 
 
