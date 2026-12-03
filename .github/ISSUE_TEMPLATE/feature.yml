@@ -1,0 +1,22 @@
+name: Feature request
+description: Share an idea or suggestion
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Blender add-on
+        - Web app
+        - Desktop app
+    validations:
+      required: true
+  - type: textarea
+    id: feature
+    attributes:
+      label: The feature
+      description: The feature you would like and the use case.
+    validations:
+      required: true

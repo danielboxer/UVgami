@@ -1,0 +1,48 @@
+name: Report a bug
+description: Something doesn't work or shows an error
+labels: [bug]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Blender add-on
+        - Web app
+        - Desktop app
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The add-on or desktop app version (leave empty for the web app). Also say your Blender version if using the add-on.
+      placeholder: UVgami 2.5.0, Blender 5.0
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - Optcuts
+        - xatlas
+        - PartUV
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The bug
+      description: Brief description of what happened and what you expected. Please paste errors as text.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (optional)
+      description: What you did before the bug happened, including any settings you changed.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshot or model (optional)
+      description: A screenshot of the model or error or the file that caused the error. To share the model, export it as OBJ and attach it in a zip.
