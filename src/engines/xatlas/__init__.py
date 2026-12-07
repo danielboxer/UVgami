@@ -10,7 +10,7 @@ class XatlasEngine(XatlasInstall):
     id = "XATLAS"
     enum_value = 2
     label = "xatlas"
-    description = "Fast CPU engine for baking lightmaps and texture painting"
+    description = "Fast and good for lightmaps and texture painting"
     icon = "MESH_GRID"
     # xatlas takes 196s on hard surface parts of 1.1M triangles at full resolution, 1.8M ran past 13 minutes
     auto_proxy_hard_surface_faces = 1_000_000

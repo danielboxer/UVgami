@@ -22,9 +22,9 @@ task_state = idle_task_state()
 DOWNLOADED_MESSAGE = "Engine downloaded"
 DELETED_MESSAGE = "Engine deleted"
 DELETE_DESCRIPTION = "Delete the engine"
-NOT_DOWNLOADED_ERROR = "Engine not downloaded. Download it in the add-on preferences"
+NOT_DOWNLOADED_ERROR = "Engine not downloaded, download it in the add-on preferences"
 ENGINE_TOO_OLD_ERROR = (
-    "This update needs a newer engine. Download it in the add-on preferences"
+    "This update needs a newer engine, download it in the add-on preferences"
 )
 
 

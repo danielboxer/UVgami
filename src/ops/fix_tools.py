@@ -651,10 +651,7 @@ class UVGAMI_OT_unwrap_island(IslandOperator, bpy.types.Operator):
 class UVGAMI_OT_relax_island(IslandOperator, bpy.types.Operator):
     bl_idname = "uvgami.relax_island"
     bl_label = "Relax Island"
-    bl_description = (
-        "Relax the island under the selected faces to reduce stretching"
-        " without changing its seams"
-    )
+    bl_description = "Relax the selected islands to reduce stretching"
     queue_target = staticmethod(queue_relax)
     verb = "Relaxing"
 

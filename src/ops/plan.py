@@ -665,10 +665,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
     bl_idname = "uvgami.plan"
     bl_label = "Plan"
     bl_description = (
-        "Show and edit the part modes, regions, painted islands and symmetry plane"
-        " for the unwrap."
-        " Click a border or edge loop to edit the regions,"
-        " Ctrl+click a part to change its settings"
+        "Preview how the mesh will be split and change it before unwrapping"
     )
     bl_options = {"REGISTER", "UNDO"}
 
@@ -822,7 +819,7 @@ class UVGAMI_OT_stop_plan(bpy.types.Operator):
 class UVGAMI_OT_set_part_mode(bpy.types.Operator):
     bl_idname = "uvgami.set_part_mode"
     bl_label = "Mode"
-    bl_description = "Whether seams on the selected parts follow sharp features"
+    bl_description = "Whether seams on the selected parts go on sharp edges"
 
     mode: bpy.props.EnumProperty(name="Mode", items=PART_MODE_ITEMS)
 

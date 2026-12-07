@@ -170,8 +170,8 @@ class UVGAMI_OT_install_partfield(PartuvTask, bpy.types.Operator):
     bl_idname = "uvgami.install_partfield"
     bl_label = "Download PartUV AI"
     bl_description = (
-        f"Download the engine with AI segmentation, ~{AI_DOWNLOAD_SIZE}."
-        " Includes geometric and tree. Needs an NVIDIA GPU"
+        "Download the engine with AI, geometric and tree segmentation"
+        f" (about {AI_DOWNLOAD_SIZE}, needs an NVIDIA GPU)"
     )
     done_message = DOWNLOADED_MESSAGE
 

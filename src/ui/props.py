@@ -140,7 +140,7 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
             (
                 "LESS_STRETCH",
                 "Less Stretch",
-                "Lowest stretching, most seams. Slowest",
+                "Least stretching, but the most seams and the slowest unwrap",
             ),
             ("BALANCED", "Balanced", "Low stretching with moderate seams"),
             ("FEWER_SEAMS", "Fewer Seams", "Fewest seams, with visible stretching"),
@@ -192,8 +192,8 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
     proxy_mode: bpy.props.EnumProperty(
         name="Proxy",
         description=(
-            "Unwrap a low poly copy, then transfer the seams to the original."
-            " Much faster for high poly meshes"
+            "Unwrap a low poly copy and transfer its seams to the original,"
+            " which is much faster on high poly meshes"
         ),
         items=(
             (

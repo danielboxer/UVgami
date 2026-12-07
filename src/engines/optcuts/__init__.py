@@ -16,8 +16,8 @@ SEAM_BORDER_TURN_DEGREES = {"LESS_STRETCH": 45, "BALANCED": 66, "FEWER_SEAMS": 7
 
 SURFACE_MODES = [
     ("AUTO", "Auto", "Organic or Hard Surface is chosen for each loose part"),
-    ("ORGANIC", "Organic", "Use for objects with smooth curves and irregular shapes"),
-    ("HARD", "Hard Surface", "Use for objects with hard edges or mechanical parts"),
+    ("ORGANIC", "Organic", "For smooth curved shapes like characters"),
+    ("HARD", "Hard Surface", "For objects with hard edges like machines"),
 ]
 SURFACE_MODE_LABELS = {mode: label for mode, label, _ in SURFACE_MODES}
 
@@ -25,7 +25,7 @@ SURFACE_MODE_LABELS = {mode: label for mode, label, _ in SURFACE_MODES}
 class UVGAMI_PG_optcuts(bpy.types.PropertyGroup):
     mode: bpy.props.EnumProperty(
         name="Mode",
-        description="Whether seams follow sharp features or are all placed by the engine",
+        description="Whether seams go on sharp edges or are all placed by the engine",
         items=SURFACE_MODES,
         default="AUTO",
     )
@@ -35,7 +35,7 @@ class OptcutsEngine(OptcutsInstall):
     id = "OPTCUTS"
     enum_value = 0
     label = "Optcuts"
-    description = "Default CPU engine. Highest quality but can be slow"
+    description = "Default engine with the best results, but can be slow"
     icon = "UV"
     property_group = UVGAMI_PG_optcuts
     classes = (

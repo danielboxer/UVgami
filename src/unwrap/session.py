@@ -480,7 +480,9 @@ class SessionBuilder:
                 return 0.0
             if not check_exists(obj):
                 task.close()
-                raise RuntimeError("Undo removed the working copy mid unwrap")
+                raise RuntimeError(
+                    "Undo isn't supported during an unwrap, start it again"
+                )
             return finish(task)
         if not self.remaining:
             return self._finish()

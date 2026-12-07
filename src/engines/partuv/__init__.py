@@ -47,21 +47,21 @@ TREE_SEGMENTATION = 2
 _GEOMETRIC_ITEM = (
     "GEOMETRIC",
     "Geometric",
-    "Geometric clustering. Faster but more seams",
+    "Faster than AI, but makes more seams",
     "",
     GEOMETRIC_SEGMENTATION,
 )
 _TREE_ITEM = (
     "TREE",
     "Tree",
-    "Splits the mesh into parts by shape. No AI model needed",
+    "Splits the mesh into parts by shape",
     "",
     TREE_SEGMENTATION,
 )
 _AI_ITEM = (
     "AI",
     "AI",
-    "AI segmentation. Better results than geometric",
+    "Splits the mesh with an AI model for better results than geometric",
     "",
     AI_SEGMENTATION,
 )

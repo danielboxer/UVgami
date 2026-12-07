@@ -112,7 +112,7 @@ class UVGAMI_OT_start(bpy.types.Operator):
         bpy.ops.wm.save_as_mainfile("INVOKE_DEFAULT")
         self.report(
             {"WARNING"},
-            "Autosave is turned on. Save the file before starting UVgami",
+            "Autosave is turned on, save the file before starting UVgami",
         )
         return True
 

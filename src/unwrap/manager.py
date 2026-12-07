@@ -10,7 +10,6 @@ import numpy
 
 from ..grid import add_grid, grid_material
 from ..hard_surface import finish_hard_surface
-from ..no_bpy.uv_transfer import AMBIGUOUS_GEOMETRY
 from ..pack import pack_objects, show_seams
 from ..part_overrides import OVERRIDE_ATTRIBUTES
 from ..similar import write_twin_output
@@ -102,7 +101,6 @@ class UnwrapManager:
         self.cancelled_transfers = set()
         self.transfer_uv_failed = False
         self.transfer_uv_fail_detail = ""
-        self.transfer_uv_reason_known = False
         self.transfer_uv_split_count = 0
         self.unchanged_islands = Counter()
         self.error_code = 0
@@ -597,7 +595,6 @@ class UnwrapManager:
             missing_pieces = group is not None and len(group.finished) < group.expected
             if missing_pieces and not job.allows_missing_pieces:
                 failed = group.expected - len(group.finished)
-                self.transfer_uv_reason_known = True
                 report = TransferReport(
                     applied=False,
                     split_count=0,
@@ -641,8 +638,6 @@ class UnwrapManager:
                 input_mesh.hide_set(True)
             self.transfer_uv_failed = True
             self.transfer_uv_fail_detail = report.detail
-            if report.reason == AMBIGUOUS_GEOMETRY:
-                self.transfer_uv_reason_known = True
             logger.add_error(f"UV transfer failed ({report.detail}), keeping output")
             if not check_exists(output):
                 return
@@ -659,7 +654,6 @@ class UnwrapManager:
             ):
                 self.cancel_transfer(entry)
                 self.transfer_uv_failed = True
-                self.transfer_uv_reason_known = True
                 self.transfer_uv_fail_detail = f"{entry.name} timed out"
                 continue
             try:
@@ -893,10 +887,7 @@ class UnwrapManager:
 
             if self.transfer_uv_failed:
                 detail = self.transfer_uv_fail_detail or "unknown reason"
-                line = f"UV transfer failed: {detail}."
-                if not self.transfer_uv_reason_known:
-                    line += " This can happen with cuts or symmetry enabled."
-                lines.append(line)
+                lines.append(f"UV transfer failed: {detail}.")
 
             if self.transfer_uv_split_count > 0:
                 count = self.transfer_uv_split_count

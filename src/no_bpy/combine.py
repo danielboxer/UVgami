@@ -13,7 +13,7 @@ from .engine_run import (
 # must match combine::Status in uvgami-tools
 COMBINE_FAILURES = {
     1: "The selected islands don't touch and can't be combined",
-    2: "The selected islands surround a hole and can't be combined",
+    2: "The selected islands can't be combined into one flat island",
 }
 
 
