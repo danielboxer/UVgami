@@ -1,9 +1,13 @@
 # must match partuv-partfield's pyproject.toml
-TORCH_VERSION = "2.3.0"
+TORCH_VERSION = "2.7.0"
+# torch builds before cuda 12.8 have no kernels for rtx 50 cards
+TORCH_CUDA = "cu128"
 # pypi's windows torch wheel is cpu-only
-TORCH_CUDA_INDEX = "https://download.pytorch.org/whl/cu121"
+TORCH_CUDA_INDEX = f"https://download.pytorch.org/whl/{TORCH_CUDA}"
 # without this page torch-scatter builds from source
-TORCH_SCATTER_FIND_LINKS = f"https://data.pyg.org/whl/torch-{TORCH_VERSION}+cu121.html"
+TORCH_SCATTER_FIND_LINKS = (
+    f"https://data.pyg.org/whl/torch-{TORCH_VERSION}+{TORCH_CUDA}.html"
+)
 VENV_PYTHON = "3.11"
 
 
@@ -26,7 +30,7 @@ def build_install_commands(uv, venv_python, venv_path, wheel_url, *, create_venv
             venv_python,
             "--index-url",
             TORCH_CUDA_INDEX,
-            f"torch=={TORCH_VERSION}+cu121",
+            f"torch=={TORCH_VERSION}+{TORCH_CUDA}",
         )
     )
     commands.append(
