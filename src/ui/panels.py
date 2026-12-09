@@ -228,7 +228,7 @@ class UVGAMI_PT_main(bpy.types.Panel):
             if candidate.is_available():
                 candidate.draw_update_notice(box)
 
-        draw_unwrap_and_plan(box, engine)
+        draw_unwrap_and_plan(box)
 
         if not manager.in_uv_editor:
             draw_summary(box)

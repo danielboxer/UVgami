@@ -1,10 +1,15 @@
+import math
 from collections import namedtuple
 
+import blf
 import bpy
 import gpu
 import numpy
 from gpu_extras.batch import batch_for_shader
+from gpu_extras.presets import draw_texture_2d
 from mathutils import Matrix, Vector
+
+from ..utils.custom_icons import custom_icon
 
 AXIS_COLORS = {
     "X": (1.0, 0.23, 0.33),
@@ -13,10 +18,13 @@ AXIS_COLORS = {
 }
 
 Shape = namedtuple(
-    "Shape", ["kind", "positions", "indices", "color", "nudge", "line_width"]
+    "Shape",
+    ["kind", "positions", "indices", "color", "nudge", "line_width", "uvs", "on_top"],
+    defaults=(None, False),
 )
 _shader = None
 _line_shader = None
+_checker_shader = None
 
 FILL_NUDGE = 1e-3
 LINE_NUDGE = 1e-2
@@ -70,38 +78,304 @@ def _shaders():
     return _shader, _line_shader
 
 
+CHECKER_VERTEX_SOURCE = """
+void main() {
+    uvInterpolated = uv;
+    gl_Position = modelViewProjection * vec4(pos, 1.0);
+}
+"""
+CHECKER_FRAGMENT_SOURCE = """
+void main() {
+    ivec2 square = ivec2(floor(uvInterpolated * 16.0));
+    bool dark = ((square.x + square.y) & 1) == 0;
+    fragColor = dark ? vec4(0.0, 0.0, 0.0, 0.6) : vec4(1.0, 1.0, 1.0, 0.4);
+}
+"""
+
+
+def _uv_checker_shader():
+    global _checker_shader
+    if _checker_shader is None:
+        interface = gpu.types.GPUStageInterfaceInfo("uvgami_checker_interface")
+        interface.smooth("VEC2", "uvInterpolated")
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant("MAT4", "modelViewProjection")
+        info.vertex_in(0, "VEC3", "pos")
+        info.vertex_in(1, "VEC2", "uv")
+        info.vertex_out(interface)
+        info.fragment_out(0, "VEC4", "fragColor")
+        info.vertex_source(CHECKER_VERTEX_SOURCE)
+        info.fragment_source(CHECKER_FRAGMENT_SOURCE)
+        _checker_shader = gpu.shader.create_from_info(info)
+    return _checker_shader
+
+
 def _shape_shader(shape):
+    if shape.uvs is not None:
+        return _uv_checker_shader()
     shader, line_shader = _shaders()
     return line_shader if shape.kind == "LINES" else shader
 
 
 def shape_batch(shape):
     # float64 buffers go into the vertex buffer as raw float32 bytes
-    positions = numpy.ascontiguousarray(shape.positions, dtype=numpy.float32)
+    attributes = {"pos": numpy.ascontiguousarray(shape.positions, dtype=numpy.float32)}
+    if shape.uvs is not None:
+        attributes["uv"] = numpy.ascontiguousarray(shape.uvs, dtype=numpy.float32)
     shader = _shape_shader(shape)
     if shape.indices is None:
-        return batch_for_shader(shader, shape.kind, {"pos": positions})
-    return batch_for_shader(
-        shader, shape.kind, {"pos": positions}, indices=shape.indices
-    )
+        return batch_for_shader(shader, shape.kind, attributes)
+    return batch_for_shader(shader, shape.kind, attributes, indices=shape.indices)
 
 
 def draw_batches(items):
     _, line_shader = _shaders()
     gpu.state.blend_set("ALPHA")
-    gpu.state.depth_test_set("LESS_EQUAL")
     line_shader.bind()
     line_shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
     line_shader.uniform_bool("lineSmooth", True)
     view = gpu.matrix.get_model_view_matrix()
-    for shape, batch in items:
+    for shape, batch in sorted(items, key=lambda item: item[0].on_top):
+        gpu.state.depth_test_set("NONE" if shape.on_top else "LESS_EQUAL")
         shader = _shape_shader(shape)
         shader.bind()
-        shader.uniform_float("color", shape.color)
+        if shape.uvs is None:
+            shader.uniform_float("color", shape.color)
         if shape.kind == "LINES":
             shader.uniform_float("lineWidth", shape.line_width)
         with gpu.matrix.push_pop():
             gpu.matrix.load_matrix(_toward_camera(shape.nudge) @ view)
+            if shape.uvs is not None:
+                shader.uniform_float(
+                    "modelViewProjection",
+                    gpu.matrix.get_projection_matrix()
+                    @ gpu.matrix.get_model_view_matrix(),
+                )
             batch.draw(shader)
     gpu.state.depth_test_set("NONE")
     gpu.state.blend_set("NONE")
+
+
+# blender's widget height at a ui scale of 1
+WIDGET_UNIT = 20
+CORNER_SEGMENTS = 4
+FONT = 0
+HUD_MIN_WIDTH_UNITS = 12
+
+HudButton = namedtuple("HudButton", "mode key text icon")
+HudLayout = namedtuple(
+    "HudLayout",
+    "left bottom right top unit padding box_top lines_top box_bottom"
+    " buttons_left buttons_right buttons_bottom buttons_top",
+)
+
+
+def hud_layout(context, region, title, lines, buttons):
+    style = context.preferences.ui_styles[0]
+    scale = context.preferences.system.ui_scale
+    unit = WIDGET_UNIT * scale
+    padding = unit / 2
+    blf.size(FONT, style.panel_title.points * scale)
+    title_width = blf.dimensions(FONT, title)[0]
+    blf.size(FONT, style.widget.points * scale)
+    button_width = (
+        2 * padding
+        + 2 * unit
+        + max(blf.dimensions(FONT, button.text)[0] for button in buttons)
+    )
+    width = max(
+        HUD_MIN_WIDTH_UNITS * unit,
+        title_width + 2 * padding,
+        4 * padding + max(blf.dimensions(FONT, line)[0] for line in lines),
+        button_width + 2 * padding,
+    )
+    left = (region.width - width) / 2
+    bottom = padding
+    buttons_bottom = bottom + padding
+    buttons_top = buttons_bottom + len(buttons) * unit
+    box_padding = padding / 4
+    box_bottom = buttons_top + padding / 2
+    lines_top = box_bottom + box_padding + len(lines) * unit
+    box_top = lines_top + box_padding
+    return HudLayout(
+        left=left,
+        bottom=bottom,
+        right=left + width,
+        top=box_top + padding / 2 + unit,
+        unit=unit,
+        padding=padding,
+        box_top=box_top,
+        lines_top=lines_top,
+        box_bottom=box_bottom,
+        buttons_left=left + padding,
+        buttons_right=left + width - padding,
+        buttons_bottom=buttons_bottom,
+        buttons_top=buttons_top,
+    )
+
+
+def hud_contains(layout, x, y):
+    return layout.left <= x <= layout.right and layout.bottom <= y <= layout.top
+
+
+def hud_button_at(layout, buttons, x, y):
+    inside_column = layout.buttons_left <= x < layout.buttons_right and (
+        layout.buttons_bottom <= y < layout.buttons_top
+    )
+    if not inside_column:
+        return None
+    return buttons[int((layout.buttons_top - y) / layout.unit)]
+
+
+def _draw_rounded_box(left, bottom, right, top, radii, color):
+    top_right, top_left, bottom_left, bottom_right = radii
+    corners = (
+        (right - top_right, top - top_right, top_right),
+        (left + top_left, top - top_left, top_left),
+        (left + bottom_left, bottom + bottom_left, bottom_left),
+        (right - bottom_right, bottom + bottom_right, bottom_right),
+    )
+    outline = [
+        (
+            x + radius * math.cos(math.pi / 2 * (corner + step / CORNER_SEGMENTS)),
+            y + radius * math.sin(math.pi / 2 * (corner + step / CORNER_SEGMENTS)),
+        )
+        for corner, (x, y, radius) in enumerate(corners)
+        for step in range(CORNER_SEGMENTS + 1)
+    ]
+    center = ((left + right) / 2, (bottom + top) / 2)
+    fan = [(0, index, index % len(outline) + 1) for index in range(1, len(outline) + 1)]
+    shader, _ = _shaders()
+    batch = batch_for_shader(shader, "TRIS", {"pos": [center, *outline]}, indices=fan)
+    gpu.state.blend_set("ALPHA")
+    shader.bind()
+    shader.uniform_float("color", color)
+    batch.draw(shader)
+    gpu.state.blend_set("NONE")
+
+
+def _draw_text(x, y, text, color):
+    blf.color(FONT, *color)
+    blf.position(FONT, x, y, 0)
+    blf.draw(FONT, text)
+
+
+_icon_textures = {}
+
+
+def _icon_texture(name):
+    if name not in _icon_textures:
+        preview = custom_icon(name)
+        width, height = preview.image_size
+        pixels = gpu.types.Buffer(
+            "FLOAT", width * height * 4, preview.image_pixels_float
+        )
+        _icon_textures[name] = gpu.types.GPUTexture(
+            (width, height), format="RGBA16F", data=pixels
+        )
+    return _icon_textures[name]
+
+
+DIMMED_TEXT_ALPHA = 0.5
+
+
+def draw_hud(context, title, lines, buttons, active_mode):
+    layout = hud_layout(context, context.region, title, lines, buttons)
+    preferences = context.preferences
+    theme = preferences.themes[0].user_interface
+    style = preferences.ui_styles[0]
+    scale = preferences.system.ui_scale
+    unit, padding = layout.unit, layout.padding
+    left, right, top = layout.left, layout.right, layout.top
+    outline = preferences.system.pixel_size
+    radius = theme.panel_roundness * unit / 2
+    _draw_rounded_box(
+        left - outline,
+        layout.bottom - outline,
+        right + outline,
+        top + outline,
+        (radius + outline,) * 4,
+        theme.panel_outline,
+    )
+    _draw_rounded_box(left, layout.bottom, right, top, (radius,) * 4, theme.panel_back)
+
+    blf.size(FONT, style.widget.points * scale)
+    text_offset = (unit - blf.dimensions(FONT, "X")[1]) / 2
+    blf.size(FONT, style.panel_title.points * scale)
+    title_color = (*theme.panel_title, 1.0)
+    _draw_text(left + padding, top - unit + text_offset, title, title_color)
+    blf.size(FONT, style.widget.points * scale)
+    box = theme.wcol_box
+    box_radius = box.roundness * unit / 2
+    _draw_rounded_box(
+        layout.buttons_left,
+        layout.box_bottom,
+        layout.buttons_right,
+        layout.box_top,
+        (box_radius,) * 4,
+        box.outline,
+    )
+    for color in (theme.panel_back, box.inner):
+        _draw_rounded_box(
+            layout.buttons_left + outline,
+            layout.box_bottom + outline,
+            layout.buttons_right - outline,
+            layout.box_top - outline,
+            (box_radius - outline,) * 4,
+            color,
+        )
+    dimmed_color = (*theme.panel_text, DIMMED_TEXT_ALPHA)
+    for index, line in enumerate(lines):
+        line_bottom = layout.lines_top - (index + 1) * unit
+        _draw_text(
+            layout.buttons_left + padding, line_bottom + text_offset, line, dimmed_color
+        )
+
+    radio = theme.wcol_radio
+    button_radius = radio.roundness * unit / 2
+    buttons_left, buttons_right = layout.buttons_left, layout.buttons_right
+    _draw_rounded_box(
+        buttons_left,
+        layout.buttons_bottom,
+        buttons_right,
+        layout.buttons_top,
+        (button_radius,) * 4,
+        radio.outline,
+    )
+    inner_radius = button_radius - outline
+    icon_size = 0.8 * unit
+    for index, button in enumerate(buttons):
+        first, last = index == 0, index == len(buttons) - 1
+        button_top = layout.buttons_top - index * unit
+        button_bottom = button_top - unit
+        active = button.mode == active_mode
+        _draw_rounded_box(
+            buttons_left + outline,
+            button_bottom + outline,
+            buttons_right - outline,
+            button_top - (outline if first else 0),
+            (
+                inner_radius if first else 0,
+                inner_radius if first else 0,
+                inner_radius if last else 0,
+                inner_radius if last else 0,
+            ),
+            radio.inner_sel if active else radio.inner,
+        )
+        text_color = (*(radio.text_sel if active else radio.text), 1.0)
+        key_color = text_color if active else (*radio.text, DIMMED_TEXT_ALPHA)
+        _draw_text(
+            buttons_left + padding, button_bottom + text_offset, button.key, key_color
+        )
+        icon_left = buttons_left + padding + unit
+        gpu.state.blend_set("ALPHA")
+        draw_texture_2d(
+            _icon_texture(button.icon),
+            (icon_left, button_bottom + (unit - icon_size) / 2),
+            icon_size,
+            icon_size,
+        )
+        gpu.state.blend_set("NONE")
+        _draw_text(
+            icon_left + unit, button_bottom + text_offset, button.text, text_color
+        )

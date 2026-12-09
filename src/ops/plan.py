@@ -6,7 +6,7 @@ from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_
 from mathutils.bvhtree import BVHTree
 
 from ..engines import active_engine
-from ..engines.optcuts import SURFACE_MODES
+from ..engines.optcuts import SURFACE_MODE_LABELS, SURFACE_MODES
 from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..no_bpy import SURFACE_MODE_CODES, EngineError
 from ..no_bpy.mesh import MeshArrays, face_starts, lowest_index_part_labels
@@ -29,11 +29,13 @@ from ..segmentation import REGION_ATTRIBUTE, clear_regions, segment_work
 from ..symmetry import mesh_mirror_partners, mirror_segmentation, paints_seams
 from ..unwrap.job import start_unwrap_symmetry
 from ..unwrap.manager import SettingsCopy, manager
+from ..utils.custom_icons import icon_keywords
 from ..utils.mesh import (
     applied_matrix,
     check_exists,
     face_vertices,
     lifted_triangles,
+    loop_uvs,
     loop_vertices_and_face_sizes,
     mesh_arrays,
     validate_obj,
@@ -45,16 +47,19 @@ from ..utils.ui import count_label, draw_status_hints, tag_redraw
 from ..utils.uvgami_tools import tools_command
 from .plan_drawing import (
     FILL_NUDGE,
+    HudButton,
     Shape,
     draw_batches,
+    draw_hud,
+    hud_button_at,
+    hud_contains,
+    hud_layout,
     plane_shapes,
     shape_batch,
 )
 from .segmentation import RegionEditor
 
-PICKED_COLOR = (1.0, 0.9, 0.1, 0.45)
-HARD_COLOR = (0.3, 0.3, 0.3, 0.5)
-# no grey, which means hard surface, no yellow, which means selected, and no red, which means painted
+# no yellow, which means selected, and no red, which means painted
 REGION_COLORS = (
     (0.9, 0.3, 0.6, 0.5),
     (0.2, 0.8, 0.85, 0.5),
@@ -64,7 +69,7 @@ REGION_COLORS = (
     (0.25, 0.45, 0.95, 0.5),
     (0.7, 0.45, 0.25, 0.5),
 )
-HOVERED_PART_COLOR = (1.0, 0.9, 0.1, 0.25)
+HOVERED_PART_COLOR = (1.0, 0.9, 0.1, 0.35)
 PAINTED_COLOR = (1.0, 0.0, 0.0, 0.7)
 ORGANIC = SURFACE_MODE_CODES["ORGANIC"]
 HARD = SURFACE_MODE_CODES["HARD"]
@@ -247,7 +252,7 @@ class PlanRun:
 
 SurfaceHit = namedtuple("SurfaceHit", "face point")
 PlanState = namedtuple("PlanState", "regions overrides")
-PickedOverrides = namedtuple("PickedOverrides", "surface_mode keeps_uvs")
+PickedOverrides = namedtuple("PickedOverrides", "surface_mode global_modes keeps_uvs")
 PART_MODE_ITEMS = [
     ("GLOBAL", "Global", "Use the Mode setting above"),
     *(
@@ -260,10 +265,6 @@ PART_MODE_OF_CODE = {
     0: "GLOBAL",
     **{SURFACE_MODE_CODES[mode]: mode for mode, _, _ in PART_MODE_ITEMS[1:]},
 }
-
-
-def picks_parts(event):
-    return event.ctrl or event.oskey
 
 
 class PlanSession:
@@ -287,6 +288,13 @@ class PlanSession:
         matrix = numpy.array(obj.matrix_world)
         triangle_corners, self.triangle_faces = lifted_triangles(mesh, positions, 0.0)
         self.triangle_corners = triangle_corners @ matrix[:3, :3].T + matrix[:3, 3]
+        self.triangle_uvs = None
+        if mesh.uv_layers.active is not None:
+            triangle_loops = numpy.empty(
+                len(mesh.loop_triangles) * 3, dtype=numpy.int64
+            )
+            mesh.loop_triangles.foreach_get("loops", triangle_loops)
+            self.triangle_uvs = loop_uvs(mesh)[triangle_loops].reshape(-1, 3, 2)
         self.plane_shapes = []
         if self.symmetry is not None:
             self.plane_shapes = plane_shapes(self.symmetry, positions, obj.matrix_world)
@@ -321,8 +329,7 @@ class PlanSession:
             self.regions = RegionEditor(obj, segments, partners, painted=self.painted)
 
         self.overrides = {name: face_values(mesh, name) for name in OVERRIDE_ATTRIBUTES}
-        self.picked = set()
-        self.picked_batch = None
+        self.picked = None
         self.hovered_loose_part = None
         self.hover_batches = {}
         self.done = []
@@ -370,13 +377,22 @@ class PlanSession:
         fills = [
             (labels == label, REGION_COLORS[color_of_label[label]]) for label in drawn
         ]
-        if self.engine.supports_hard_surface:
-            fills.append(
-                ((self.modes == HARD) & ~self.kept & ~self.painted, HARD_COLOR)
-            )
         self.fill_shapes = [
             self._fill(faces, color) for faces, color in fills if faces.any()
         ]
+        kept_triangles = (self.kept & ~self.painted)[self.triangle_faces]
+        if self.triangle_uvs is not None and kept_triangles.any():
+            self.fill_shapes.append(
+                Shape(
+                    "TRIS",
+                    self.triangle_corners[kept_triangles].reshape(-1, 3),
+                    None,
+                    None,
+                    FILL_NUDGE,
+                    None,
+                    uvs=self.triangle_uvs[kept_triangles].reshape(-1, 2),
+                )
+            )
         self.fill_batches = None
         self.lines = self._lines()
 
@@ -481,64 +497,53 @@ class PlanSession:
             return None
         return SurfaceHit(face, numpy.array(location))
 
-    def hover(self, region, event):
-        hovered_before = self.hovered_loose_part
+    def hover_regions(self, region, event):
         hit = self._hit_under(region, event)
-        edits_regions = (
-            hit is not None
-            and not picks_parts(event)
-            and self.regions is not None
-            and self.regions.edits_face(hit.face)
-        )
         regions_changed = False
         if self.regions is not None:
-            region_hit = hit if edits_regions else None
-            regions_changed = self.regions.hover(
-                region, region_hit, picking_parts=picks_parts(event)
-            )
+            edits_regions = hit is not None and self.regions.edits_face(hit.face)
+            regions_changed = self.regions.hover(region, hit if edits_regions else None)
         paint_before = self.hovers_paint
-        self.hovers_paint = (
-            hit is not None and not picks_parts(event) and bool(self.painted[hit.face])
+        self.hovers_paint = hit is not None and bool(self.painted[hit.face])
+        return regions_changed or self.hovers_paint != paint_before
+
+    def hover_part(self, region, event):
+        hovered_before = self.hovered_loose_part
+        hit = self._hit_under(region, event)
+        self.hovered_loose_part = (
+            None if hit is None else int(self.face_loose_part[hit.face])
         )
+        return self.hovered_loose_part != hovered_before
+
+    def clear_hover(self, region):
+        self.hovers_paint = False
         self.hovered_loose_part = None
-        if hit is not None and not edits_regions and not self.hovers_paint:
-            self.hovered_loose_part = int(self.face_loose_part[hit.face])
-        return (
-            regions_changed
-            or self.hovered_loose_part != hovered_before
-            or self.hovers_paint != paint_before
-        )
+        if self.regions is not None:
+            self.regions.hover(region, None)
 
-    def click(self, event):
-        if self.hovered_loose_part is not None:
-            self.pick(self.hovered_loose_part, extend=event.shift)
-            return True
-        if self.regions is not None and self.regions.has_hover():
-            self._record()
-            if self.regions.hovered is not None:
-                self.regions.toggle(self.regions.hovered)
-            else:
-                self.regions.add_loops(self.regions.hovered_loops)
-            self._regions_changed()
-            return True
-        self.picked = set()
-        self.picked_batch = None
-        return False
-
-    def pick(self, part, *, extend):
-        if extend or part in self.picked:
-            self.picked ^= {part}
+    def click(self):
+        if self.regions is None or not self.regions.has_hover():
+            return False
+        self._record()
+        if self.regions.hovered is not None:
+            self.regions.toggle(self.regions.hovered)
         else:
-            self.picked = {part}
-        self.picked_batch = None
+            self.regions.add_loops(self.regions.hovered_loops)
+        self._regions_changed()
+        return True
+
+    def pick(self, part):
+        self.picked = part
 
     def _picked_faces(self):
-        return numpy.isin(self.face_loose_part, list(self.picked))
+        return self.face_loose_part == self.picked
 
     def picked_overrides(self):
-        face = int(numpy.flatnonzero(self.face_loose_part == min(self.picked))[0])
+        face = int(numpy.flatnonzero(self._picked_faces())[0])
+        global_codes = numpy.unique(self.global_modes[self._picked_faces()])
         return PickedOverrides(
             PART_MODE_OF_CODE[int(self.overrides[SURFACE_MODE_ATTRIBUTE][face])],
+            [PART_MODE_OF_CODE[int(code)] for code in global_codes],
             bool(self.overrides[KEEP_ATTRIBUTE][face]),
         )
 
@@ -595,11 +600,6 @@ class PlanSession:
                 (shape, shape_batch(shape)) for shape in self.fill_shapes
             ]
         items = list(self.fill_batches)
-        if self.picked:
-            if self.picked_batch is None:
-                shape = self._fill(self._picked_faces(), PICKED_COLOR)
-                self.picked_batch = (shape, shape_batch(shape))
-            items.append(self.picked_batch)
         part = self.hovered_loose_part
         if part is not None:
             if part not in self.hover_batches:
@@ -617,9 +617,19 @@ class PlanSession:
         return items
 
 
+PLAN_MODES = (
+    ("REGIONS", "Edit Regions", "regions", 1),
+    # ("NO_SEAMS", "Mark No Seams", "no-seams", 2),
+    ("PARTS", "Edit Parts", "edit-parts", 3),
+)
+HUD_TITLE = "Plan"
+DIGIT_KEYS = ("ZERO", "ONE", "TWO", "THREE")
+
 _run = None
 _session = None
+_mode = "REGIONS"
 _draw_handler = None
+_hud_handler = None
 
 
 def _draw():
@@ -627,35 +637,64 @@ def _draw():
         draw_batches(_session.draw_items())
 
 
+def _hud_buttons():
+    return [
+        HudButton(mode, str(digit), label, icon)
+        for mode, label, icon, digit in PLAN_MODES
+    ]
+
+
+def _status_hints():
+    switch = (
+        "Switch Mode",
+        [f"EVENT_{DIGIT_KEYS[digit]}KEY" for _, _, _, digit in PLAN_MODES],
+    )
+    if _session is None:
+        return [switch, ("Cancel", ["EVENT_ESC"])]
+    hints = []
+    if _mode == "PARTS":
+        hints.append(("Part Settings", ["MOUSE_LMB"]))
+    elif _session.hovers_paint:
+        hints.append(("Painted seam restrictions", []))
+    elif _session.regions is not None:
+        hints.append(("Toggle Region", ["MOUSE_LMB"]))
+    return [
+        *hints,
+        switch,
+        ("Undo", ["EVENT_CTRL", "EVENT_Z"]),
+        ("Reset Regions", ["EVENT_R"]),
+        ("Finish", ["EVENT_ESC"]),
+    ]
+
+
+def _draw_status(header, context):
+    draw_status_hints(header.layout, _status_hints(), context)
+
+
+def _hud_lines():
+    if _session is not None:
+        return _session.lines
+    if _run.engine.splits_regions(_run.props):
+        return ["Loading regions"]
+    return ["Loading"]
+
+
+def _draw_hud():
+    draw_hud(bpy.context, HUD_TITLE, _hud_lines(), _hud_buttons(), _mode)
+
+
 def stop_plan():
-    global _run, _session, _draw_handler
+    global _run, _session, _draw_handler, _hud_handler
     if _run is not None:
         _run.close()
         _run = None
     _session = None
     if _draw_handler is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, "WINDOW")
+        bpy.types.SpaceView3D.draw_handler_remove(_hud_handler, "WINDOW")
         _draw_handler = None
+        _hud_handler = None
     tag_redraw()
-
-
-def _draw_status(header, context):
-    hints = []
-    if _session is not None and _session.hovers_paint:
-        hints.append(("Painted seam restrictions", []))
-    elif _session is not None and _session.regions is not None:
-        hints.append(("Edit Regions", ["MOUSE_LMB"]))
-    hints += [
-        ("Select Part", ["EVENT_CTRL", "MOUSE_LMB"]),
-        ("Undo", ["EVENT_CTRL", "EVENT_Z"]),
-        ("Reset Regions", ["EVENT_R"]),
-        ("Finish", ["EVENT_ESC"]),
-    ]
-    draw_status_hints(header.layout, hints, context)
-
-
-def _draw_loading_status(header, context):
-    draw_status_hints(header.layout, [("Cancel", ["EVENT_ESC"])], context)
 
 
 TIMER_SECONDS = 0.1
@@ -703,7 +742,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def _start_run(self, context):
-        global _run, _draw_handler
+        global _run, _draw_handler, _hud_handler
         props = context.scene.uvgami
         engine = active_engine(props.engine)
         self.run_inputs = plan_run_inputs(self.obj, engine, props)
@@ -712,7 +751,10 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             _draw_handler = bpy.types.SpaceView3D.draw_handler_add(
                 _draw, (), "WINDOW", "POST_VIEW"
             )
-        context.workspace.status_text_set(_draw_loading_status)
+            _hud_handler = bpy.types.SpaceView3D.draw_handler_add(
+                _draw_hud, (), "WINDOW", "POST_PIXEL"
+            )
+        context.workspace.status_text_set(_draw_status)
         tag_redraw()
 
     def _restart_run(self, context):
@@ -746,11 +788,24 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             return {"PASS_THROUGH"}
         if event.type in ("ESC", "RET") and event.value == "PRESS":
             return self._end(context, {"FINISHED"})
+        keyed_modes = {DIGIT_KEYS[digit]: mode for mode, _, _, digit in PLAN_MODES}
+        if event.type in keyed_modes and event.value == "PRESS":
+            return self._switch_mode(context, event, keyed_modes[event.type])
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            window = next(r for r in context.area.regions if r.type == "WINDOW")
+            x, y = event.mouse_x - window.x, event.mouse_y - window.y
+            buttons = _hud_buttons()
+            layout = hud_layout(context, window, HUD_TITLE, _hud_lines(), buttons)
+            if hud_contains(layout, x, y):
+                button = hud_button_at(layout, buttons, x, y)
+                if button is not None:
+                    return self._switch_mode(context, event, button.mode)
+                return {"RUNNING_MODAL"}
         session = _session
         if session is None:
             return {"PASS_THROUGH"}
         # blender's undo frees the mesh the session reads, so ctrl+z is caught over the sidebar too
-        if event.type == "Z" and event.value == "PRESS" and picks_parts(event):
+        if event.type == "Z" and event.value == "PRESS" and (event.ctrl or event.oskey):
             if session.redo() if event.shift else session.undo():
                 tag_redraw()
             return {"RUNNING_MODAL"}
@@ -766,17 +821,37 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         )
         if over_side_region:
             return {"PASS_THROUGH"}
-        if event.type in ("MOUSEMOVE", "LEFT_CTRL", "RIGHT_CTRL", "OSKEY"):
-            if session.hover(context.region, event):
-                # status_text_set redraws the status bar
-                context.workspace.status_text_set(_draw_status)
-                tag_redraw(("WINDOW",))
+        if event.type == "MOUSEMOVE":
+            self._hover(context, event)
             return {"PASS_THROUGH"}
-        if event.type == "LEFTMOUSE" and event.value == "PRESS":
-            handled = session.click(event)
-            tag_redraw()
-            return {"RUNNING_MODAL"} if handled else {"PASS_THROUGH"}
-        return {"PASS_THROUGH"}
+        if event.type != "LEFTMOUSE" or event.value != "PRESS":
+            return {"PASS_THROUGH"}
+        if _mode == "PARTS":
+            if session.hovered_loose_part is None:
+                return {"PASS_THROUGH"}
+            session.pick(session.hovered_loose_part)
+            bpy.ops.wm.call_panel(name="UVGAMI_PT_plan_part", keep_open=True)
+            return {"RUNNING_MODAL"}
+        handled = session.click()
+        tag_redraw()
+        return {"RUNNING_MODAL"} if handled else {"PASS_THROUGH"}
+
+    def _hover(self, context, event):
+        hover = _session.hover_part if _mode == "PARTS" else _session.hover_regions
+        if hover(context.region, event):
+            # status_text_set redraws the status bar
+            context.workspace.status_text_set(_draw_status)
+            tag_redraw(("WINDOW",))
+
+    def _switch_mode(self, context, event, mode):
+        global _mode
+        _mode = mode
+        if _session is not None:
+            _session.clear_hover(context.region)
+            self._hover(context, event)
+        context.workspace.status_text_set(_draw_status)
+        tag_redraw()
+        return {"RUNNING_MODAL"}
 
     def _poll_run(self, context):
         global _run, _session
@@ -825,7 +900,7 @@ class UVGAMI_OT_set_part_mode(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _session is not None and bool(_session.picked)
+        return _session is not None and _session.picked is not None
 
     def execute(self, context):
         code = 0 if self.mode == "GLOBAL" else SURFACE_MODE_CODES[self.mode]
@@ -843,7 +918,7 @@ class UVGAMI_OT_set_part_keep_uvs(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _session is not None and bool(_session.picked)
+        return _session is not None and _session.picked is not None
 
     def execute(self, context):
         _session.write_picked(KEEP_ATTRIBUTE, int(self.keep))
@@ -854,51 +929,55 @@ class UVGAMI_OT_set_part_keep_uvs(bpy.types.Operator):
 PART_MODE_LABELS = {mode: label for mode, label, _ in PART_MODE_ITEMS}
 
 
-def draw_unwrap_and_plan(layout, engine):
-    box = layout if _session is None else layout.box()
-    split = box.split(factor=0.7)
+def draw_unwrap_and_plan(layout):
+    split = layout.split(factor=0.7)
     split.scale_y = 2
     unwrap = split.row()
     unwrap.enabled = not manager.is_active
     unwrap.operator("uvgami.start", icon="UV")
     if _run is not None:
         split.operator("uvgami.stop_plan", text="", icon="SORTTIME")
-        return
-    if _session is None:
+    elif _session is None:
         split.operator("uvgami.plan", text="Plan")
-        return
-    split.operator("uvgami.stop_plan", text="Plan", depress=True)
-    column = box.column(align=True)
-    column.active = False
-    for line in _session.lines:
-        column.label(text=line)
+    else:
+        split.operator("uvgami.stop_plan", text="Plan", depress=True)
 
-    if not _session.picked:
-        return
-    picked = _session.picked_overrides()
-    parts = box.box()
-    parts.label(
-        text=f"{count_label(len(_session.picked), 'part')} selected", icon="MOD_EXPLODE"
-    )
-    split = parts.split(factor=0.7)
-    split.label(icon="PINNED", text="Keep UVs")
-    keep_icon = "CHECKBOX_HLT" if picked.keeps_uvs else "CHECKBOX_DEHLT"
-    keep = split.operator(
-        "uvgami.set_part_keep_uvs", text="", icon=keep_icon, emboss=False
-    )
-    keep.keep = not picked.keeps_uvs
-    if engine.supports_hard_surface:
-        row = parts.row()
-        row.active = not picked.keeps_uvs
-        row.label(icon="MOD_BEVEL", text="Mode")
-        row.operator_menu_enum(
-            "uvgami.set_part_mode", "mode", text=PART_MODE_LABELS[picked.surface_mode]
+
+class UVGAMI_PT_plan_part(bpy.types.Panel):
+    bl_label = "Part Settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "WINDOW"
+    bl_ui_units_x = 14
+
+    @classmethod
+    def poll(cls, context):
+        return _session is not None and _session.picked is not None
+
+    def draw(self, context):
+        parts = self.layout
+        picked = _session.picked_overrides()
+        parts.label(text="Part Settings", **icon_keywords("edit-parts"))
+        split = parts.split(factor=0.7)
+        split.enabled = picked.keeps_uvs or _session.triangle_uvs is not None
+        split.label(text="Keep UVs", **icon_keywords("keep-original-uvs"))
+        keep_icon = "CHECKBOX_HLT" if picked.keeps_uvs else "CHECKBOX_DEHLT"
+        keep = split.operator(
+            "uvgami.set_part_keep_uvs", text="", icon=keep_icon, emboss=False
         )
-    # priority = parts.column(align=True)
-    # priority.label(icon="SOLO_OFF", text="Priority")
-    # priority.row(align=True).prop(overrides, "priority", expand=True)
-    # row = parts.row()
-    # # the scale is applied after Average Islands Scale
-    # row.active = props.fix_scale
-    # row.label(icon="FULLSCREEN_ENTER", text="UV Scale")
-    # row.prop(overrides, "uv_scale", text="")
+        keep.keep = not picked.keeps_uvs
+        if _session.engine.supports_hard_surface:
+            mode_label = PART_MODE_LABELS[picked.surface_mode]
+            if picked.surface_mode == "GLOBAL" and len(picked.global_modes) == 1:
+                mode_label += f" ({SURFACE_MODE_LABELS[picked.global_modes[0]]})"
+            row = parts.row()
+            row.active = not picked.keeps_uvs
+            row.label(icon="MOD_BEVEL", text="Mode")
+            row.operator_menu_enum("uvgami.set_part_mode", "mode", text=mode_label)
+        # priority = parts.column(align=True)
+        # priority.label(icon="SOLO_OFF", text="Priority")
+        # priority.row(align=True).prop(overrides, "priority", expand=True)
+        # row = parts.row()
+        # # the scale is applied after Average Islands Scale
+        # row.active = props.fix_scale
+        # row.label(icon="FULLSCREEN_ENTER", text="UV Scale")
+        # row.prop(overrides, "uv_scale", text="")

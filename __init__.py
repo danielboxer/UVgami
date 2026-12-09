@@ -50,6 +50,7 @@ from .src.ops.plan import (
     UVGAMI_OT_set_part_keep_uvs,
     UVGAMI_OT_set_part_mode,
     UVGAMI_OT_stop_plan,
+    UVGAMI_PT_plan_part,
     stop_plan,
 )
 from .src.ops.start import UVGAMI_OT_start
@@ -121,6 +122,7 @@ classes = (
     UVGAMI_PT_misc,
     UVGAMI_PT_pack,
     UVGAMI_PT_grid,
+    UVGAMI_PT_plan_part,
     # engine groups must register before the main group that points to them
     *engine_classes,
     UVGAMI_PG_properties,

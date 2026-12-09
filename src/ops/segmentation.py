@@ -37,7 +37,7 @@ from .plan_drawing import (
 LoopCandidate = namedtuple("LoopCandidate", "relabeled_faces vertices edges shape")
 NO_LOOPS = ()
 DrawnLoops = namedtuple("DrawnLoops", "edges loop_of_edge loops shape")
-NearestDrawnLoop = namedtuple("NearestDrawnLoop", "index closest")
+NearestDrawnLoop = namedtuple("NearestDrawnLoop", "index closest distance")
 RegionState = namedtuple("RegionState", "fine on loop_edges")
 
 
@@ -52,6 +52,8 @@ BORDER_COLOR = (0.05, 0.05, 0.05, 1.0)
 HOVER_COLOR = (1.0, 0.9, 0.1, 1.0)
 OFF_BORDER_COLOR = (0.35, 0.35, 0.35, 0.45)
 BORDER_PICK_PIXELS = 30
+# pocket borders inside closed lips are within two pixels of the lip loops in front of them
+BORDER_FIRST_PIXELS = 8
 
 
 class RegionEditor:
@@ -97,7 +99,6 @@ class RegionEditor:
         self.hovered_loop_key = None
         self.hovered_loops = NO_LOOPS
         self.hovered_part = None
-        self.picking_parts = False
         self._join_parts()
 
     def _world(self, points):
@@ -225,10 +226,9 @@ class RegionEditor:
         self.hovered_loop_key = edge
         self.hovered_loops = self.loop_candidates[edge]
 
-    def hover(self, region, hit, *, picking_parts):
+    def hover(self, region, hit):
         hovered_before, loops_before = self.hovered, self.hovered_loops
-        part_before, picking_before = self.hovered_part, self.picking_parts
-        self.picking_parts = picking_parts
+        part_before = self.hovered_part
         self.hovered, self.hovered_part = None, None
         self.hovered_loop_key, self.hovered_loops = None, NO_LOOPS
         if hit is not None and self.edits_face(hit.face):
@@ -237,8 +237,12 @@ class RegionEditor:
             drawn = self._drawn_loops(self.hovered_part)
             pair, closest = self.border_near(face, point)
             if drawn is not None:
-                nearest = self._nearest_drawn_loop(drawn, pair, closest, point)
-                if nearest is None:
+                nearest = self._nearest_drawn_loop(drawn, point)
+                borders_first = pair is not None and (
+                    self._pixels_apart(region, point, closest) <= BORDER_FIRST_PIXELS
+                    or numpy.linalg.norm(closest - point) <= nearest.distance
+                )
+                if borders_first:
                     self.hovered = pair
                 elif (
                     self._pixels_apart(region, point, nearest.closest)
@@ -266,7 +270,6 @@ class RegionEditor:
             self.hovered != hovered_before
             or self.hovered_loops is not loops_before
             or self.hovered_part != part_before
-            or self.picking_parts != picking_before
         )
 
     def _drawn_loops(self, part_regions):
@@ -289,15 +292,15 @@ class RegionEditor:
         self.drawn_loops[part_regions] = drawn
         return drawn
 
-    def _nearest_drawn_loop(self, drawn, pair, closest, point):
+    def _nearest_drawn_loop(self, drawn, point):
         on_loops = closest_points_on_segments(
             self.positions[drawn.edges[:, 0]], self.positions[drawn.edges[:, 1]], point
         )
         distances = numpy.linalg.norm(on_loops - point, axis=1)
         index = int(distances.argmin())
-        if pair is not None and numpy.linalg.norm(closest - point) <= distances[index]:
-            return None
-        return NearestDrawnLoop(int(drawn.loop_of_edge[index]), on_loops[index])
+        return NearestDrawnLoop(
+            int(drawn.loop_of_edge[index]), on_loops[index], distances[index]
+        )
 
     def _mirrored_border(self, pair):
         low, high = (self.region_partners.get(region) for region in pair)
@@ -455,17 +458,21 @@ class RegionEditor:
         for pair, shape in self.border_shapes.items():
             if pair[0] in self.hidden_regions:
                 continue
-            if pair in (self.hovered, self.hovered_mirror):
+            hovered = pair in (self.hovered, self.hovered_mirror)
+            if hovered:
                 color = HOVER_COLOR
             elif pair in self.on:
                 color = BORDER_COLOR
-            elif self.picking_parts:
-                continue
             else:
                 color = OFF_BORDER_COLOR
             if pair not in self.border_batches:
                 self.border_batches[pair] = shape_batch(shape)
-            items.append((shape._replace(color=color), self.border_batches[pair]))
+            items.append(
+                (
+                    shape._replace(color=color, on_top=hovered),
+                    self.border_batches[pair],
+                )
+            )
         drawn = self.drawn_loops.get(self.hovered_part)
         if drawn is not None:
             if self.hovered_part not in self.drawn_loop_batches:
