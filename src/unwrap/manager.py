@@ -764,17 +764,17 @@ class UnwrapManager:
             self.add(unwrap.unwrap_if_relax_fails)
             return
 
+        tail = unwrap.get_stderr_tail()
+        if tail:
+            print(f"UVgami engine stderr (exit {exit_code}):")
+            for line in tail:
+                print(line)
+        last = last_meaningful_line(tail)
         described = self.engine.describe_failure(exit_code)
         if described is None:
             self.error_code = exit_code
-            tail = unwrap.get_stderr_tail()
-            last = last_meaningful_line(tail)
             if last:
                 self.error_stderr = last
-            if tail:
-                print(f"UVgami engine stderr (exit {exit_code}):")
-                for line in tail:
-                    print(line)
             message = f"Unknown Engine Error ({exit_code})"
             logger.add_error(self._move_to_invalid_log_line(unwrap, message))
         else:
@@ -784,7 +784,6 @@ class UnwrapManager:
                 logger.add_error(f"{logged} (exit {exit_code})")
             else:
                 # one exit code can cover several causes
-                last = last_meaningful_line(unwrap.get_stderr_tail())
                 self.error_messages.append(f"{message} ({last})" if last else message)
 
         self.record_result(unwrap, Result.INVALID)
