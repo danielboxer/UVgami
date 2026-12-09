@@ -468,8 +468,7 @@ class PlanSession:
     def _unwrap_pieces(self):
         if self.regions is None:
             return self.face_loose_part
-        organic = (self.modes == ORGANIC) & ~self.kept
-        labels = numpy.where(organic, self.regions.joined, 0)
+        labels = numpy.where(self.kept, 0, self.regions.joined)
         face_pairs = self.regions.face_pairs
         first, second = labels[face_pairs.first], labels[face_pairs.second]
         # split_on_borders cuts only edges between two segmented regions
