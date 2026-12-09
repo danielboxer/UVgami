@@ -7,6 +7,7 @@ from ..part_overrides import KEEP_ATTRIBUTE, SURFACE_MODE_ATTRIBUTE, face_values
 from ..unwrap.job import Result
 from ..unwrap.logger import logger
 from ..unwrap.manager import manager
+from ..utils.custom_icons import icon_keywords
 from ..utils.paths import read_manifest
 from ..utils.ui import draw_active
 from .props import SETTING_ICONS_AND_LABELS, fix_settings, unwrap_settings
@@ -197,7 +198,7 @@ def _draw_piece_buttons(row, item):
 
 def _setting_label(layout, path):
     icon, label = SETTING_ICONS_AND_LABELS[path]
-    layout.label(icon=icon, text=label)
+    layout.label(text=label, **icon_keywords(icon))
 
 
 class UVGAMI_PT_main(bpy.types.Panel):
@@ -474,10 +475,10 @@ class UVGAMI_PT_island_uv(bpy.types.Panel):
         row.label(text="Island Operators", icon="GROUP_UVS")
         column = island.column()
         column.scale_y = 1.5
-        column.operator("uvgami.unwrap_island", icon="UV")
-        column.operator("uvgami.relax_island", icon="UV_VERTEXSEL")
+        column.operator("uvgami.unwrap_island", **icon_keywords("unwrap"))
+        column.operator("uvgami.relax_island", **icon_keywords("relax"))
         if ENGINES["OPTCUTS"].supports_combine_islands:
-            column.operator("uvgami.combine_islands", icon="UV_ISLANDSEL")
+            column.operator("uvgami.combine_islands", **icon_keywords("combine"))
 
         area = box.box()
         row = area.row()
@@ -485,8 +486,8 @@ class UVGAMI_PT_island_uv(bpy.types.Panel):
         row.label(text="Area Operators", icon="FACESEL")
         column = area.column()
         column.scale_y = 1.5
-        column.operator("uvgami.unwrap_area", icon="UV_FACESEL")
-        column.operator("uvgami.relax_area", icon="UV_VERTEXSEL")
+        column.operator("uvgami.unwrap_area", **icon_keywords("unwrap"))
+        column.operator("uvgami.relax_area", **icon_keywords("relax"))
         row = area.row()
         row.label(icon="PROP_ON", text="Expand Area")
         row.prop(props, "area_expand", text="")

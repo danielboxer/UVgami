@@ -11,15 +11,15 @@ from ..utils.ui import is_non_default, only_active
 IconAndLabel = namedtuple("IconAndLabel", "icon label")
 
 SETTING_ICONS_AND_LABELS = {
-    "priority": IconAndLabel("SOLO_OFF", "Priority"),
-    "split_regions": IconAndLabel("MOD_EXPLODE", "Segmentation"),
-    "import_uvs": IconAndLabel("IMPORT", "Import UVs"),
-    "use_weights": IconAndLabel("MOD_VERTEX_WEIGHT", "Weights"),
-    "proxy_mode": IconAndLabel("MOD_DECIM", "Proxy"),
+    "priority": IconAndLabel("priority", "Priority"),
+    "split_regions": IconAndLabel("regions", "Segmentation"),
+    "import_uvs": IconAndLabel("import-uvs", "Import UVs"),
+    "use_weights": IconAndLabel("seam-restrictions", "Weights"),
+    "proxy_mode": IconAndLabel("proxy", "Proxy"),
     "stack_similar": IconAndLabel("LINKED", "Stack Similar"),
-    "symmetry": IconAndLabel("MOD_MIRROR", "Symmetry"),
+    "symmetry": IconAndLabel("symmetry", "Symmetry"),
     "unwrap_timeout": IconAndLabel("TIME", "Timeout"),
-    "keep_quads": IconAndLabel("MOD_TRIANGULATE", "Keep Quads"),
+    "keep_quads": IconAndLabel("keep-quads", "Keep Quads"),
     "transfer_uvs": IconAndLabel("MOD_DATA_TRANSFER", "Transfer UVs"),
     "material_seams": IconAndLabel("MATERIAL", "Material Seams"),
 }

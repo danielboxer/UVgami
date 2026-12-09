@@ -76,6 +76,7 @@ from .src.ui.props import (
     UVGAMI_PG_properties,
 )
 from .src.unwrap.manager import manager
+from .src.utils.custom_icons import load_custom_icons, unload_custom_icons
 
 engine_classes = tuple(
     dict.fromkeys(cls for engine in ENGINES.values() for cls in engine.classes)
@@ -135,6 +136,7 @@ def _on_load_pre(*args):
 
 
 def register():
+    load_custom_icons()
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.uvgami = bpy.props.PointerProperty(type=UVGAMI_PG_properties)
@@ -149,3 +151,4 @@ def unregister():
     del bpy.types.Scene.uvgami
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    unload_custom_icons()

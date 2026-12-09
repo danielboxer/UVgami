@@ -2,6 +2,8 @@ import sys
 
 import bpy
 
+from .custom_icons import icon_keywords
+
 
 def only_active(entries):
     return [(icon, label, path) for icon, label, path, on in entries if on]
@@ -41,7 +43,9 @@ def draw_active(layout, settings, context):
     if hidden > 0:
         settings = settings[: limit - 1]
     for icon, label, path in settings:
-        op = row.operator("uvgami.reset_setting", text="", icon=icon, emboss=False)
+        op = row.operator(
+            "uvgami.reset_setting", text="", emboss=False, **icon_keywords(icon)
+        )
         op.label = label
         op.path = path
     if hidden > 0:
