@@ -506,10 +506,7 @@ class PlanSession:
         self._record()
         joined_before = self.regions.joined
         no_seams_before = self.no_seams
-        if self.regions.hovered is not None:
-            self.regions.toggle(self.regions.hovered)
-        else:
-            self.regions.add_loops(self.regions.hovered_loops)
+        self.regions.click()
         self._unmark_split_pieces(joined_before, no_seams_before)
         self._regions_changed()
         return True

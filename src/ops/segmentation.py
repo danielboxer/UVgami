@@ -5,9 +5,16 @@ import numpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Vector
 
-from ..no_bpy.edge_loops import EdgeLoops, LoopRegion, drawn_loops, loop_side
+from ..no_bpy.edge_loops import (
+    EdgeLoops,
+    LoopRegion,
+    drawn_loops,
+    far_side_spans,
+    loop_side,
+)
 from ..no_bpy.mesh import (
     faces_from_arrays,
+    find_root,
     undirected_edge_keys,
 )
 from ..no_bpy.segmentation import (
@@ -53,6 +60,15 @@ OFF_BORDER_COLOR = (0.35, 0.35, 0.35, 0.45)
 BORDER_PICK_PIXELS = 30
 # pocket borders inside closed lips are within two pixels of the lip loops in front of them
 BORDER_FIRST_PIXELS = 8
+# loops from head to feet on the web Body sample have at most a third of their edges in the hovered part
+MINIMUM_SHARE_INSIDE_PART = 0.5
+
+
+def mostly_inside(region, loop):
+    loop = numpy.asarray(loop, dtype=numpy.int64)
+    keys = undirected_edge_keys(loop, numpy.roll(loop, -1))
+    inside = numpy.isin(keys, region.sorted_pair_edge_keys).sum()
+    return inside >= len(loop) * MINIMUM_SHARE_INSIDE_PART
 
 
 class RegionEditor:
@@ -62,8 +78,11 @@ class RegionEditor:
         self.positions = vertex_position_array(mesh)
         corners, totals = loop_vertices_and_face_sizes(mesh)
         self.face_corners = faces_from_arrays(corners, totals)
-        self.face_of_vertex = numpy.full(len(self.positions), -1, dtype=numpy.int64)
-        self.face_of_vertex[corners] = numpy.repeat(numpy.arange(len(totals)), totals)
+        face_of_corner = numpy.repeat(numpy.arange(len(totals)), totals)
+        self.faces_of_vertex = faces_from_arrays(
+            face_of_corner[numpy.argsort(corners, kind="stable")],
+            numpy.bincount(corners, minlength=len(self.positions)),
+        )
         self.vertex_partners = numpy.full(len(self.positions), -1, dtype=numpy.int64)
         self.vertex_partners[list(partners)] = list(partners.values())
         self.face_partners = face_partners(corners, totals, self.vertex_partners)
@@ -83,12 +102,18 @@ class RegionEditor:
         self.drawn_loops = {}
         self.drawn_loop_batches = {}
         self._set_fine(nested_fine_labels(segments.labels, segments.fine_labels))
+        unlabeled_corners = numpy.bincount(
+            corners[self.fine[face_of_corner] == 0], minlength=len(self.positions)
+        )
+        self.labeled_interior = (
+            (unlabeled_corners == 0) & ~self.edge_loops.boundary
+        ).tolist()
         if segments.hand_edited:
             self.on = on_pairs_with_edges(self.borders, segments.border_edges)
         else:
             self.on = pairs_between_regions(self.borders, segments.labels, self.fine)
         self.hovered = None
-        self.hovered_mirror = None
+        self.hovered_borders = frozenset()
         self.hovered_loop_key = None
         self.hovered_loops = NO_LOOPS
         self.hovered_part = None
@@ -126,6 +151,7 @@ class RegionEditor:
         self.joined, self.part_count = joined_labels(self.fine, self.borders, self.on)
         part_of_region = numpy.zeros(int(self.fine.max()) + 1, dtype=numpy.int64)
         part_of_region[self.fine] = self.joined
+        self.part_of_region = part_of_region
         self.regions_of_part = [()] + [
             tuple(numpy.flatnonzero(part_of_region == part).tolist())
             for part in range(1, self.part_count + 1)
@@ -242,9 +268,10 @@ class RegionEditor:
                 self.hovered = pair
             else:
                 self._hover_loop_under(face, point)
-        self.hovered_mirror = None
-        if self.hovered is not None:
-            self.hovered_mirror = self._mirrored_border(self.hovered)
+        if self.hovered is None:
+            self.hovered_borders = frozenset()
+        elif self.hovered != hovered_before:
+            self.hovered_borders = self._clicked_borders(self.hovered)
         return (
             self.hovered != hovered_before
             or self.hovered_loops is not loops_before
@@ -254,7 +281,7 @@ class RegionEditor:
     def _drawn_loops(self, part_regions):
         if part_regions in self.drawn_loops:
             return self.drawn_loops[part_regions]
-        loops = drawn_loops(self.edge_loops, self._loop_region(part_regions))
+        loops = self._drawn_loops_through(part_regions)
         drawn = None
         if loops:
             edges = numpy.concatenate(
@@ -263,10 +290,30 @@ class RegionEditor:
             loop_of_edge = numpy.repeat(
                 numpy.arange(len(loops)), [len(loop) for loop in loops]
             )
-            shape = self._line_shape(edges, OFF_BORDER_COLOR, LINE_WIDTH / 2)
+            border_edges = numpy.concatenate(
+                [numpy.empty((0, 2), dtype=numpy.int64), *self.borders.values()]
+            )
+            edge_keys = undirected_edge_keys(*edges.astype(numpy.int64).T)
+            on_border = numpy.isin(edge_keys, undirected_edge_keys(*border_edges.T))
+            # drawn loops along eye socket borders cover the border line
+            shape = self._line_shape(
+                edges[~on_border], OFF_BORDER_COLOR, LINE_WIDTH / 2
+            )
             drawn = DrawnLoops(edges, loop_of_edge, loops, shape)
         self.drawn_loops[part_regions] = drawn
         return drawn
+
+    def _drawn_loops_through(self, part_regions):
+        part_region = self._loop_region(part_regions)
+        if not part_region.mostly_quads:
+            return drawn_loops(self.edge_loops, part_region)
+        return [
+            loop
+            for loop in self.edge_loops.quad_loops(part_region, self.labeled_interior)
+            if mostly_inside(part_region, loop)
+            and far_side_spans(self._loop_region(self._regions_around(loop)), loop)
+            is not None
+        ]
 
     def _nearest_drawn_loop(self, drawn, point):
         on_loops = closest_points_on_segments(
@@ -295,7 +342,11 @@ class RegionEditor:
         return self.loop_regions[part_regions]
 
     def _loops_through(self, part_regions, tail, head):
-        loop = self.edge_loops.find_loop(self._loop_region(part_regions), tail, head)
+        part_region = self._loop_region(part_regions)
+        quad_loop = self.edge_loops.quad_loop(self.labeled_interior, tail, head)
+        if quad_loop is not None and mostly_inside(part_region, quad_loop):
+            return self._loop_and_mirror(quad_loop)
+        loop = self.edge_loops.find_loop(part_region, tail, head)
         if loop is None:
             return NO_LOOPS
         return self._loop_and_mirror(loop)
@@ -321,9 +372,13 @@ class RegionEditor:
             return None
         return mirrored.tolist()
 
+    def _regions_around(self, loop):
+        faces = numpy.concatenate([self.faces_of_vertex[vertex] for vertex in loop])
+        parts = numpy.unique(self.joined[faces]).tolist()
+        return tuple(sorted(sum((self.regions_of_part[part] for part in parts), ())))
+
     def _loop_candidate(self, loop):
-        part = self.joined[self.face_of_vertex[loop[0]]]
-        loop_region = self._loop_region(self.regions_of_part[part])
+        loop_region = self._loop_region(self._regions_around(loop))
         if not all(loop_region.interior[vertex] for vertex in loop):
             return None
         side = loop_side(loop_region, loop)
@@ -374,7 +429,26 @@ class RegionEditor:
             for other in touching:
                 vertices.update(self.borders[other].ravel().tolist())
 
-    def toggle(self, pair):
+    def _borders_split_by_loops(self, pair):
+        parent = list(range(int(self.fine.max()) + 1))
+        for low, high in self.borders:
+            if self._is_loop_border((low, high)):
+                parent[find_root(parent, high)] = find_root(parent, low)
+        ends = {find_root(parent, region) for region in pair}
+        on = pair in self.on
+        split = set()
+        for other in self.borders:
+            if self._is_loop_border(other) or (other in self.on) != on:
+                continue
+            low, high = (find_root(parent, region) for region in other)
+            if low != high and {low, high} <= ends:
+                split.add(other)
+        return split
+
+    def _parts_of_border(self, pair):
+        return tuple(sorted(int(self.part_of_region[region]) for region in pair))
+
+    def _clicked_borders(self, pair):
         pairs = {pair}
         mirrored = self._mirrored_border(pair)
         same_kind = mirrored is not None and (
@@ -383,12 +457,33 @@ class RegionEditor:
         if same_kind:
             pairs.add(mirrored)
         if self._is_loop_border(pair):
-            self._remove_loops(sorted(set().union(*map(self._whole_loop, pairs))))
+            return frozenset().union(*map(self._whole_loop, pairs))
+        for border in list(pairs):
+            pairs |= self._borders_split_by_loops(border)
+        if pair not in self.on:
+            return frozenset(pairs)
+        clicked_parts = {self._parts_of_border(border) for border in pairs}
+        return frozenset(
+            border
+            for border in self.on
+            if self._parts_of_border(border) in clicked_parts
+        )
+
+    def toggle(self, pair):
+        pairs = self._clicked_borders(pair)
+        if self._is_loop_border(pair):
+            self._remove_loops(sorted(pairs))
         elif pair in self.on:
             self.on -= pairs
         else:
             self.on |= pairs
         self._changed()
+
+    def click(self):
+        if self.hovered is not None:
+            self.toggle(self.hovered)
+        else:
+            self.add_loops(self.hovered_loops)
 
     def _remove_loops(self, pairs):
         on_edges = pair_edges(self.borders, self.on - set(pairs))
@@ -402,7 +497,7 @@ class RegionEditor:
 
     def _changed(self):
         self.hovered = None
-        self.hovered_mirror = None
+        self.hovered_borders = frozenset()
         self.hovered_loop_key = None
         self.hovered_loops = NO_LOOPS
         self.hovered_part = None
@@ -431,7 +526,7 @@ class RegionEditor:
         for pair, shape in self.border_shapes.items():
             if pair[0] in self.hidden_regions:
                 continue
-            hovered = pair in (self.hovered, self.hovered_mirror)
+            hovered = pair in self.hovered_borders
             if hovered:
                 color = HOVER_COLOR
             elif pair in self.on:
@@ -447,7 +542,7 @@ class RegionEditor:
                 )
             )
         drawn = self.drawn_loops.get(self.hovered_part)
-        if drawn is not None:
+        if drawn is not None and len(drawn.shape.positions):
             if self.hovered_part not in self.drawn_loop_batches:
                 self.drawn_loop_batches[self.hovered_part] = shape_batch(drawn.shape)
             items.append((drawn.shape, self.drawn_loop_batches[self.hovered_part]))

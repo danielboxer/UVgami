@@ -153,8 +153,7 @@ class EdgeLoops:
             vertices.append(vertex)
         return vertices, False
 
-    def quad_loops(self, region):
-        allowed = region.interior
+    def quad_loops(self, region, allowed):
         walked = set()
         loops = []
         for tail, head in region.vertices[region.edges].tolist():
@@ -204,15 +203,18 @@ class EdgeLoops:
             )
         return loops
 
-    def find_loop(self, region, tail, head):
-        allowed = region.interior
+    def quad_loop(self, allowed, tail, head):
         if not (allowed[tail] and allowed[head]):
             return None
-        quad_loop, closed = self._quad_walk(allowed, tail, head, set())
-        if closed:
-            return quad_loop
-        if region.mostly_quads:
+        vertices, closed = self._quad_walk(allowed, tail, head, set())
+        return vertices if closed else None
+
+    def find_loop(self, region, tail, head):
+        if not (region.interior[tail] and region.interior[head]):
             return None
+        quad_loop = self.quad_loop(region.interior, tail, head)
+        if quad_loop is not None or region.mostly_quads:
+            return quad_loop
         surface_normal = _unit(self.vertex_normals[tail] + self.vertex_normals[head])
         across = _unit(
             numpy.cross(self.positions[head] - self.positions[tail], surface_normal)
@@ -550,7 +552,7 @@ class LoopRegion(FaceTreeRegion):
         return loop
 
 
-def _far_side_spans(region, loop):
+def far_side_spans(region, loop):
     loop = numpy.asarray(loop, dtype=numpy.int64)
     tree = region.tree
     loop_pairs = region.pairs_by_edge_key[
@@ -581,7 +583,7 @@ def _far_side_spans(region, loop):
 
 
 def loop_side(region, loop):
-    spans = _far_side_spans(region, loop)
+    spans = far_side_spans(region, loop)
     if spans is None:
         return None
     far_side = numpy.concatenate(
@@ -620,8 +622,8 @@ def drawn_loops(edge_loops, region):
     if region.mostly_quads:
         return [
             loop
-            for loop in edge_loops.quad_loops(region)
-            if _far_side_spans(region, loop) is not None
+            for loop in edge_loops.quad_loops(region, region.interior)
+            if far_side_spans(region, loop) is not None
         ]
     candidates = edge_loops.sliced_loops(region)
     face_areas = edge_loops.face_areas[region.faces]
@@ -642,7 +644,7 @@ def drawn_loops(edge_loops, region):
     )
     loops, lengths = [], []
     for loop in candidates:
-        spans = _far_side_spans(region, loop)
+        spans = far_side_spans(region, loop)
         if spans is None:
             continue
         far_area = (area_before[spans[:, 1]] - area_before[spans[:, 0]]).sum()
