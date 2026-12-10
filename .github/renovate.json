@@ -20,6 +20,12 @@
 			"matchManagers": ["github-actions"],
 			"matchUpdateTypes": ["digest"],
 			"enabled": false
+		},
+		{
+			"description": "Ignore runtime versions passed to actions, like setup-python's python-version",
+			"matchManagers": ["github-actions"],
+			"matchDepTypes": ["uses-with"],
+			"enabled": false
 		}
 	]
 }
