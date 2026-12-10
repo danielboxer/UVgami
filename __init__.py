@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with UVgami. If not, see <https://www.gnu.org/licenses/>.
 
+import addon_utils
 import bpy
 
 from .src.engines import ENGINES
@@ -138,6 +139,10 @@ def _on_load_pre(*args):
 
 
 def register():
+    # add-ons with the old uvgami id register the same classes and Scene.uvgami
+    for name in bpy.context.preferences.addons.keys():
+        if name.startswith("bl_ext.") and name.endswith(".uvgami"):
+            addon_utils.disable(name, default_set=True, refresh_handled=True)
     load_custom_icons()
     for cls in classes:
         bpy.utils.register_class(cls)

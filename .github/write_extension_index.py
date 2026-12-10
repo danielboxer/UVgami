@@ -27,11 +27,15 @@ def build_entry(zip_path, archive_url):
 
 
 def main(argv):
-    zip_path, archive_url, output = argv
+    output, *zip_paths_and_urls = argv
+    zip_paths, archive_urls = zip_paths_and_urls[::2], zip_paths_and_urls[1::2]
     listing = {
         "version": LISTING_VERSION,
         "blocklist": [],
-        "data": [build_entry(pathlib.Path(zip_path), archive_url)],
+        "data": [
+            build_entry(pathlib.Path(zip_path), archive_url)
+            for zip_path, archive_url in zip(zip_paths, archive_urls, strict=True)
+        ],
     }
     pathlib.Path(output).write_text(json.dumps(listing, indent=2) + "\n")
 

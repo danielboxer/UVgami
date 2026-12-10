@@ -57,8 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCHIVE_URL: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/${{ env.ADDON_NAME }}.zip
+          OLD_ID_RELEASE_URL: https://uvgami.com/downloads/uvgami-2.5.1.zip
         run: |
-          python .github/write_extension_index.py "${ADDON_NAME}.zip" "$ARCHIVE_URL" index.json
+          curl -fsSL -A uvgami-ci -o old-id-release.zip "$OLD_ID_RELEASE_URL"
+          python .github/write_extension_index.py index.json "${ADDON_NAME}.zip" "$ARCHIVE_URL" old-id-release.zip "$OLD_ID_RELEASE_URL"
           gh auth setup-git
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

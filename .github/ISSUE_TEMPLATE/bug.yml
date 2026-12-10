@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The add-on or desktop app version (leave empty for the web app). Also say your Blender version if using the add-on.
+      description: The add-on or desktop app version (leave empty for the web app). Also include your Blender version if using the add-on.
       placeholder: UVgami 2.5.0, Blender 5.0
   - type: dropdown
     id: engine
@@ -28,7 +28,7 @@ body:
         - PartUV
         - Not sure
     validations:
-      required: true
+      required: false
   - type: textarea
     id: problem
     attributes:
