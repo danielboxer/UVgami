@@ -127,8 +127,8 @@ def mesh_mirror_partners(mesh, center, axis):
 MirrorPlan = collections.namedtuple("MirrorPlan", "axis whole partners symmetric")
 
 
-def paints_seams(obj, engine, props):
-    return engine.paint_is_seam_cost(props) and (
+def paints_seams(obj, engine):
+    return engine.supports_guided and (
         any(weight > 0 for weight in painted_weight_by_vertex(obj).values())
     )
 

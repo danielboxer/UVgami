@@ -71,7 +71,6 @@ from .src.ui.panels import (
     UVGAMI_PT_misc,
     UVGAMI_PT_pack,
     UVGAMI_PT_speed,
-    UVGAMI_PT_weights,
 )
 from .src.ui.props import (
     UVGAMI_AP_preferences,
@@ -116,7 +115,6 @@ classes = (
     UVGAMI_OT_open_logs,
     UVGAMI_PT_main,
     UVGAMI_PT_advanced,
-    UVGAMI_PT_weights,
     UVGAMI_PT_island_uv,
     UVGAMI_PT_island_settings,
     UVGAMI_PT_speed,
@@ -138,6 +136,9 @@ def _on_load_pre(*args):
     stop_plan()
 
 
+addon_keymaps = []
+
+
 def register():
     # add-ons with the old uvgami id register the same classes and Scene.uvgami
     for name in bpy.context.preferences.addons.keys():
@@ -148,9 +149,19 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.uvgami = bpy.props.PointerProperty(type=UVGAMI_PG_properties)
     bpy.app.handlers.load_pre.append(_on_load_pre)
+    # blender has no add-on keyconfig in background mode
+    keyconfig = bpy.context.window_manager.keyconfigs.addon
+    if keyconfig is not None:
+        keymap = keyconfig.keymaps.new(name="Weight Paint", space_type="EMPTY")
+        for operator, key in (("uvgami.clear_draw", "R"), ("uvgami.exit_draw", "ESC")):
+            item = keymap.keymap_items.new(operator, key, "PRESS")
+            addon_keymaps.append((keymap, item))
 
 
 def unregister():
+    for keymap, item in addon_keymaps:
+        keymap.keymap_items.remove(item)
+    addon_keymaps.clear()
     manager.shutdown()
     stop_plan()
     if _on_load_pre in bpy.app.handlers.load_pre:

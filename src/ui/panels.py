@@ -1,6 +1,7 @@
 import bpy
 
 from ..engines import ENGINES, active_engine, installed_engines
+from ..ops.guides import is_draw_active
 from ..ops.plan import draw_unwrap_and_plan
 from ..unwrap.job import Result
 from ..unwrap.logger import logger
@@ -8,7 +9,12 @@ from ..unwrap.manager import manager
 from ..utils.custom_icons import icon_keywords
 from ..utils.paths import read_manifest
 from ..utils.ui import draw_active
-from .props import SETTING_ICONS_AND_LABELS, fix_settings, unwrap_settings
+from .props import (
+    SETTING_ICONS_AND_LABELS,
+    WEIGHTS_SETTING,
+    fix_settings,
+    unwrap_settings,
+)
 
 
 class EnginePanel:
@@ -211,7 +217,9 @@ class UVGAMI_PT_main(bpy.types.Panel):
         self.layout.label(text=read_manifest()["name"])
         if active_engine(props.engine) is None:
             return
-        draw_active(self.layout, unwrap_settings(props), context)
+        draw_active(
+            self.layout, unwrap_settings(props, context.selected_objects), context
+        )
 
     def draw(self, context):
         props = context.scene.uvgami
@@ -266,9 +274,8 @@ class UVGAMI_PT_speed(EnginePanel, bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "UVgami"
-    bl_parent_id = "UVGAMI_PT_main"
+    bl_parent_id = "UVGAMI_PT_advanced"
     bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 2
 
     def draw(self, context):
         box = self.layout.box()
@@ -287,61 +294,6 @@ class UVGAMI_PT_speed(EnginePanel, bpy.types.Panel):
         draw_timeout(box, props)
 
 
-class UVGAMI_PT_weights(bpy.types.Panel):
-    bl_label = "Weights"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "UVgami"
-    bl_parent_id = "UVGAMI_PT_main"
-    bl_options = {"DEFAULT_CLOSED"}
-    bl_order = 1
-
-    @classmethod
-    def poll(cls, context):
-        engine = active_engine(context.scene.uvgami.engine)
-        return engine is not None and engine.supports_guided
-
-    def draw_header(self, context):
-        self.layout.prop(context.scene.uvgami, "use_weights")
-
-    def draw(self, context):
-        props = context.scene.uvgami
-        layout = self.layout
-        # # proxy mode never unwraps the original
-        # engine = active_engine(props.engine)
-        # stretch_ignored = engine.uses_proxy(props) and props.reduce_stretching
-        layout.active = props.use_weights
-        # layout.active = props.use_weights and not stretch_ignored
-        box = layout.box()
-
-        row = box.row()
-        row.scale_y = 1.5
-        row.operator("uvgami.draw_guides", icon="GREASEPENCIL")
-
-        row = box.row()
-        row.scale_y = 1.5
-        row.operator("uvgami.clear_draw", icon="TRASH")
-        row.operator("uvgami.exit_draw", icon="PANEL_CLOSE")
-
-        if active_engine(props.engine).supports_painted_islands:
-            return
-        row = box.row()
-        # weight_value only sets optcuts' -s seam avoidance flag
-        row.active = props.avoid_seams
-        row.label(text="Strength", icon="MOD_VERTEX_WEIGHT")
-        row.prop(props, "weight_value", slider=True)
-
-        # box.row().prop(props, "weight_mode", expand=True)
-
-        # generate = box.box()
-        # row = generate.row()
-        # row.label(text="Generate", icon="SHADERFX")
-        # row = generate.row()
-        # row.operator("uvgami.seed_restrictions", text="From View").mode = "VIEW"
-        # row.operator("uvgami.seed_restrictions", text="Crevices").mode = "CREVICES"
-        # row.operator("uvgami.seed_restrictions", text="Both").mode = "BOTH"
-
-
 class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
     bl_label = "Advanced"
     bl_space_type = "VIEW_3D"
@@ -355,6 +307,24 @@ class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
         props = context.scene.uvgami
         engine = active_engine(props.engine)
         box = self.layout.box()
+
+        if engine.supports_guided:
+            row = box.row()
+            row.scale_y = 1.5
+            row.operator(
+                "uvgami.draw_guides",
+                depress=is_draw_active(),
+                **icon_keywords(SETTING_ICONS_AND_LABELS[WEIGHTS_SETTING].icon),
+            )
+            # box.row().prop(props, "weight_mode", expand=True)
+
+            # generate = box.box()
+            # row = generate.row()
+            # row.label(text="Generate", icon="SHADERFX")
+            # row = generate.row()
+            # row.operator("uvgami.seed_restrictions", text="From View").mode = "VIEW"
+            # row.operator("uvgami.seed_restrictions", text="Crevices").mode = "CREVICES"
+            # row.operator("uvgami.seed_restrictions", text="Both").mode = "BOTH"
 
         if engine.supports_import_uvs:
             split = box.split(factor=0.7)

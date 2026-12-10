@@ -115,6 +115,10 @@ def _read_regions(path, face_count, *, fine_cut):
 EdgeFacePairs = namedtuple("EdgeFacePairs", "first second edges")
 
 
+def fully_marked(labels, marks):
+    return marks & ~numpy.isin(labels, labels[~marks])
+
+
 def edge_face_pairs(corners, totals):
     face_of_corner = numpy.repeat(numpy.arange(len(totals)), totals)
     keys = undirected_edge_keys(corners, corners[next_corners_in_face(totals)])

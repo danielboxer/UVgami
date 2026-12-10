@@ -89,19 +89,19 @@ def symmetric_faces(mesh):
     return values == 1
 
 
-PAINTED_ATTRIBUTE = "uvgami_painted"
+NO_SEAMS_FACES_ATTRIBUTE = "uvgami_no_seams_faces"
 
 
-def write_painted_faces(mesh, mask):
-    attribute = mesh.attributes.get(PAINTED_ATTRIBUTE) or mesh.attributes.new(
-        PAINTED_ATTRIBUTE, "BOOLEAN", "FACE"
+def write_no_seams_faces(mesh, mask):
+    attribute = mesh.attributes.get(NO_SEAMS_FACES_ATTRIBUTE) or mesh.attributes.new(
+        NO_SEAMS_FACES_ATTRIBUTE, "BOOLEAN", "FACE"
     )
     attribute.data.foreach_set("value", numpy.asarray(mask, dtype=bool))
 
 
-def painted_faces(mesh):
+def no_seams_faces(mesh):
     values = numpy.zeros(len(mesh.polygons), dtype=bool)
-    attribute = mesh.attributes.get(PAINTED_ATTRIBUTE)
+    attribute = mesh.attributes.get(NO_SEAMS_FACES_ATTRIBUTE)
     if attribute is not None:
         attribute.data.foreach_get("value", values)
     return values

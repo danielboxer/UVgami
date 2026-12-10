@@ -49,7 +49,9 @@ class UVGAMI_OT_start(bpy.types.Operator):
         try:
             info = logger.new_info()
             info.engine = engine.describe()
-            info.settings = describe_settings(props, unwrap_settings(props))
+            info.settings = describe_settings(
+                props, unwrap_settings(props, context.selected_objects)
+            )
 
             # leaving edit mode flushes the mesh the copies below take
             active = context.active_object

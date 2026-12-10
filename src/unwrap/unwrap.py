@@ -25,7 +25,7 @@ ExportData = collections.namedtuple(
         "face_smooth",
         "shading_modifiers",
         "overrides",
-        "painted_faces",
+        "no_seams_faces",
     ],
     defaults=((), (), (), {}, (), (), {}, ()),
 )

@@ -34,6 +34,7 @@ class UVGAMI_OT_install_xatlas(InstallEngineTask, bpy.types.Operator):
 class XatlasInstall(BinaryEngine):
     release = XATLAS
     supports_regions = True
+    supports_no_seams = True
     supports_symmetry = True
     supports_material_seams = True
     supports_keep_quads = True

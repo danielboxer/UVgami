@@ -24,7 +24,7 @@ class Engine:
     # hard surface parts of 68k and 111k triangles miss 15 minutes at full resolution, 42k takes 207s
     auto_proxy_hard_surface_faces = 50000
     supports_hard_surface = False
-    supports_painted_islands = False
+    supports_no_seams = False
     supports_combine_islands = False
     keeps_plane_vertices_on_u_zero = False
     supports_regions = False
@@ -78,15 +78,8 @@ class Engine:
             and not self.uses_import_uvs(props)
         )
 
-    def paint_is_seam_cost(self, props):
-        return (
-            props.avoid_seams
-            and self.supports_guided
-            and not self.supports_painted_islands
-        )
-
-    def paints_islands(self, props):
-        return props.avoid_seams and self.supports_painted_islands
+    def uses_no_seams(self, props):
+        return self.supports_no_seams and self.splits_regions(props)
 
     def uses_symmetry(self, props):
         return (

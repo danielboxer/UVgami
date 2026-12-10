@@ -21,7 +21,7 @@ from ..utils.mesh import (
     edit_restore,
     mark_not_unwrapped,
     move_to_collection,
-    write_painted_faces,
+    write_no_seams_faces,
 )
 from ..utils.paths import clear_io_dir, get_io_dir_paths, get_preferences
 from ..utils.ui import popup, set_status, switch_solid_color, tag_redraw
@@ -42,11 +42,11 @@ class SettingsCopy:
             elif isinstance(value, set):
                 value = set(value)
             setattr(self, prop.identifier, value)
-        # bl_rna.properties excludes plain python properties like avoid_seams
-        for cls in type(props).__mro__:
-            for name, attribute in vars(cls).items():
-                if isinstance(attribute, property) and not hasattr(self, name):
-                    setattr(self, name, getattr(props, name))
+        # # bl_rna.properties excludes plain python properties like reduce_stretching
+        # for cls in type(props).__mro__:
+        #     for name, attribute in vars(cls).items():
+        #         if isinstance(attribute, property) and not hasattr(self, name):
+        #             setattr(self, name, getattr(props, name))
 
 
 PendingTransfer = namedtuple(
@@ -533,7 +533,7 @@ class UnwrapManager:
         self._restore_face_data(pieces, output, "use_smooth", "face_smooth")
         self._restore_overrides(pieces, output)
         if unwrap.transfer_uvs_job is not None:
-            self._restore_painted_faces(pieces, output)
+            self._restore_no_seams_faces(pieces, output)
         add_shading_modifiers(output, export.shading_modifiers)
 
         preserve_job = next(
@@ -705,16 +705,16 @@ class UnwrapManager:
             )
             attribute.data.foreach_set("value", values)
 
-    def _restore_painted_faces(self, pieces, output):
-        painted = numpy.concatenate([piece.export.painted_faces for piece in pieces])
-        if not painted.any():
+    def _restore_no_seams_faces(self, pieces, output):
+        no_seams = numpy.concatenate([piece.export.no_seams_faces for piece in pieces])
+        if not no_seams.any():
             return
-        if len(painted) != len(output.data.polygons):
+        if len(no_seams) != len(output.data.polygons):
             raise RuntimeError(
                 f"the output has {len(output.data.polygons)} faces"
-                f" for {len(painted)} exported"
+                f" for {len(no_seams)} exported"
             )
-        write_painted_faces(output.data, painted)
+        write_no_seams_faces(output.data, no_seams)
 
     def _restore_vertex_groups(self, pieces, output, merged):
         combined = {}

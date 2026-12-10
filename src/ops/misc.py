@@ -1,7 +1,9 @@
 import bpy
 
+from ..ui.props import WEIGHTS_SETTING
 from ..utils.paths import get_addon_id, read_manifest
 from ..utils.ui import setting_group_and_name, tag_redraw
+from .guides import clear_weights
 from .stop import group_targets
 
 
@@ -51,7 +53,11 @@ class UVGAMI_OT_reset_setting(bpy.types.Operator):
         return f"{properties.label}. Click to reset to default"
 
     def execute(self, context):
-        reset_prop(*setting_group_and_name(context.scene.uvgami, self.path))
+        if self.path == WEIGHTS_SETTING:
+            for obj in context.selected_objects:
+                clear_weights(obj)
+        else:
+            reset_prop(*setting_group_and_name(context.scene.uvgami, self.path))
         # unset skips the notifier a normal click sends
         tag_redraw()
         return {"FINISHED"}

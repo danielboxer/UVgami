@@ -127,6 +127,7 @@ class PartuvEngine(CachedUpdateNotice, Engine):
     description = "Fewer islands and can be faster on dense meshes"
     icon = "MOD_EXPLODE"
     supports_regions = True
+    supports_no_seams = True
     supports_symmetry = True
     supports_proxy = True
     supports_keep_quads = True

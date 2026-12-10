@@ -5,16 +5,19 @@ import bpy
 
 from ..engines import ENGINES, active_engine, installed_engines
 from ..engines.optcuts.install import PROXY_MODE_DEFAULT
+from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..utils.paths import get_addon_id
 from ..utils.ui import is_non_default, only_active
 
 IconAndLabel = namedtuple("IconAndLabel", "icon label")
 
+WEIGHTS_SETTING = "weights"
+
 SETTING_ICONS_AND_LABELS = {
     "priority": IconAndLabel("priority", "Priority"),
     "split_regions": IconAndLabel("regions", "Segmentation"),
     "import_uvs": IconAndLabel("import-uvs", "Import UVs"),
-    "use_weights": IconAndLabel("seam-restrictions", "Weights"),
+    WEIGHTS_SETTING: IconAndLabel("seam-restrictions", "Weights"),
     "proxy_mode": IconAndLabel("proxy", "Proxy"),
     "stack_similar": IconAndLabel("LINKED", "Stack Similar"),
     "symmetry": IconAndLabel("symmetry", "Symmetry"),
@@ -46,17 +49,22 @@ def _priority_entry(props):
     )
 
 
-def unwrap_settings(props):
+def unwrap_settings(props, objects):
     engine = active_engine(props.engine)
     import_uvs_shown = engine.supports_import_uvs and not engine.import_uvs_ignored(
         props
     )
+    painted = any(SEAM_RESTRICTIONS_GROUP in obj.vertex_groups for obj in objects)
     return engine.active_settings(props) + only_active(
         (
             _priority_entry(props),
             _setting_entry(props, "split_regions", supported=engine.supports_regions),
             _setting_entry(props, "import_uvs", supported=import_uvs_shown),
-            _setting_entry(props, "use_weights", supported=engine.supports_guided),
+            (
+                *SETTING_ICONS_AND_LABELS[WEIGHTS_SETTING],
+                WEIGHTS_SETTING,
+                engine.supports_guided and painted,
+            ),
             _setting_entry(props, "proxy_mode", supported=engine.supports_proxy),
             _setting_entry(props, "stack_similar", supported=True),
             _setting_entry(props, "symmetry", supported=True),
@@ -149,7 +157,7 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
     )
     split_regions: bpy.props.BoolProperty(
         name="",
-        description="Split each Organic part into regions that are unwrapped separately",
+        description="Split each part into regions that are unwrapped separately",
         default=True,
     )
     import_uvs: bpy.props.BoolProperty(
@@ -206,9 +214,6 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
         ),
         default=PROXY_MODE_DEFAULT,
     )
-    use_weights: bpy.props.BoolProperty(
-        name="", description="Use the painted weights to change the unwrap"
-    )
     # weight_mode: bpy.props.EnumProperty(
     #     name="Mode",
     #     description="What the painted weights do",
@@ -223,15 +228,6 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
     #     ),
     #     default="SEAMS",
     # )
-    weight_value: bpy.props.IntProperty(
-        name="",
-        description=(
-            "Higher values mean fewer seams on the painted faces and a slower unwrap"
-        ),
-        min=1,
-        max=5,
-        default=3,
-    )
     symmetry: bpy.props.BoolProperty(
         name="Symmetry",
         description="Mirror the UV map on symmetrical meshes",
@@ -315,11 +311,6 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
         ),
         default=False,
     )
-
-    @property
-    def avoid_seams(self):
-        return self.use_weights
-        # return self.use_weights and self.weight_mode == "SEAMS"
 
     # @property
     # def reduce_stretching(self):

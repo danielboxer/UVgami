@@ -2,8 +2,9 @@ import bpy
 
 # from mathutils import Vector
 # from ..guides import exposure_weights
-from ..guides import SEAM_RESTRICTIONS_GROUP
+from ..guides import SEAM_RESTRICTIONS_GROUP, painted_weight_by_vertex
 from ..utils.mesh import validate_obj
+from ..utils.ui import draw_status_hints
 
 # def _set_group_weights(obj, weights):
 #     vertex_groups = obj.vertex_groups
@@ -27,6 +28,8 @@ _old_active_group = None
 
 def is_draw_active():
     active_object = bpy.context.active_object
+    if active_object is None:
+        return False
     vertex_groups = active_object.vertex_groups
     if SEAM_RESTRICTIONS_GROUP not in vertex_groups:
         return False
@@ -34,6 +37,27 @@ def is_draw_active():
         active_object.mode == "WEIGHT_PAINT"
         and vertex_groups.active_index == vertex_groups[SEAM_RESTRICTIONS_GROUP].index
     )
+
+
+FIRST_DRAW_STRENGTH = 0.2
+
+PAINT_STATUS_HINTS = [
+    ("Paint", ["MOUSE_LMB"]),
+    ("Erase", ["EVENT_CTRL", "MOUSE_LMB"]),
+    ("Radius", ["EVENT_F"]),
+    ("Clear", ["EVENT_R"]),
+    ("Finish", ["EVENT_ESC"]),
+]
+
+
+def _draw_paint_status(header, context):
+    from bl_ui.space_statusbar import STATUSBAR_HT_header
+
+    # blender's mode menu leaves weight paint without clearing the status text
+    if not is_draw_active():
+        STATUSBAR_HT_header._draw_orig(header, context)
+        return
+    draw_status_hints(header.layout, PAINT_STATUS_HINTS, context)
 
 
 def _enter_draw_mode(context, obj):
@@ -47,18 +71,36 @@ def _enter_draw_mode(context, obj):
     bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
     if SEAM_RESTRICTIONS_GROUP not in vertex_groups:
         vertex_groups.new(name=SEAM_RESTRICTIONS_GROUP)
+        brush = context.tool_settings.weight_paint.brush
+        brush.blend = "ADD"
+        brush.strength = FIRST_DRAW_STRENGTH
     vertex_groups.active_index = vertex_groups[SEAM_RESTRICTIONS_GROUP].index
-    context.scene.uvgami.use_weights = True
+    context.workspace.status_text_set(_draw_paint_status)
+
+
+def _exit_draw_mode(context, obj):
+    vertex_groups = obj.vertex_groups
+    if _old_active_group is not None:
+        vertex_groups.active_index = _old_active_group
+    # addon reloads clear _old_mode
+    bpy.ops.object.mode_set(mode=_old_mode or "OBJECT")
+    context.workspace.status_text_set(None)
+    painted = painted_weight_by_vertex(obj).values()
+    if not any(weight > 0 for weight in painted):
+        vertex_groups.remove(vertex_groups[SEAM_RESTRICTIONS_GROUP])
 
 
 class UVGAMI_OT_draw_guides(bpy.types.Operator):
     bl_idname = "uvgami.draw_guides"
-    bl_label = "Draw"
+    bl_label = "Paint Seam Weights"
     bl_description = "Paint red where you want fewer seams"
     bl_options = {"UNDO"}
 
     def execute(self, context):
         active_obj = context.active_object
+        if is_draw_active():
+            _exit_draw_mode(context, active_obj)
+            return {"FINISHED"}
         if active_obj is None:
             self.report({"ERROR"}, "No object selected")
             return {"CANCELLED"}
@@ -164,22 +206,33 @@ class UVGAMI_OT_draw_guides(bpy.types.Operator):
 #         return {"FINISHED"}
 
 
+def clear_weights(obj):
+    vertex_groups = obj.vertex_groups
+    if SEAM_RESTRICTIONS_GROUP not in vertex_groups:
+        return
+    group = vertex_groups[SEAM_RESTRICTIONS_GROUP]
+    if obj != bpy.context.active_object or not is_draw_active():
+        vertex_groups.remove(group)
+        return
+    for vertex in obj.data.vertices:
+        for membership in vertex.groups:
+            if membership.group == group.index:
+                membership.weight = 0
+                break
+
+
 class UVGAMI_OT_exit_draw(bpy.types.Operator):
     bl_idname = "uvgami.exit_draw"
     bl_label = "Exit"
     bl_description = "Go back to previous mode"
     bl_options = {"UNDO"}
 
-    def execute(self, context):
-        active_obj = context.active_object
-        if active_obj is None:
-            return {"CANCELLED"}
+    @classmethod
+    def poll(cls, context):
+        return is_draw_active()
 
-        if is_draw_active():
-            if _old_active_group is not None:
-                active_obj.vertex_groups.active_index = _old_active_group
-            # addon reloads clear _old_mode
-            bpy.ops.object.mode_set(mode=_old_mode or "OBJECT")
+    def execute(self, context):
+        _exit_draw_mode(context, context.active_object)
         return {"FINISHED"}
 
 
@@ -189,20 +242,10 @@ class UVGAMI_OT_clear_draw(bpy.types.Operator):
     bl_description = "Clear the painted weights"
     bl_options = {"UNDO"}
 
-    def execute(self, context):
-        for obj in context.selected_objects:
-            if not validate_obj(self, obj):
-                continue
+    @classmethod
+    def poll(cls, context):
+        return is_draw_active()
 
-            vertex_groups = obj.vertex_groups
-            if SEAM_RESTRICTIONS_GROUP in vertex_groups:
-                if obj.mode == "WEIGHT_PAINT":
-                    group_index = vertex_groups[SEAM_RESTRICTIONS_GROUP].index
-                    for vertex in obj.data.vertices:
-                        for membership in vertex.groups:
-                            if membership.group == group_index:
-                                membership.weight = 0
-                                break
-                else:
-                    vertex_groups.remove(vertex_groups[SEAM_RESTRICTIONS_GROUP])
+    def execute(self, context):
+        clear_weights(context.active_object)
         return {"FINISHED"}

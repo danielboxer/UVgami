@@ -18,6 +18,8 @@ from ..no_bpy.mesh import moved_island_uvs, next_corners_in_face
 from ..no_bpy.preseed import classify_job
 from ..no_bpy.worker import WorkerError, cached_worker
 from ..part_overrides import (
+    KEEP_ATTRIBUTE,
+    face_values,
     piece_keeps_uvs,
     # piece_priority_override,
     read_overrides,
@@ -53,13 +55,13 @@ from ..utils.mesh import (
     mark_not_unwrapped,
     mesh_arrays,
     new_bmesh,
-    painted_faces,
+    no_seams_faces,
     set_bmesh,
     set_loop_uvs,
     symmetric_faces,
     triangulate,
     world_positions,
-    write_painted_faces,
+    write_no_seams_faces,
     write_symmetric_faces,
 )
 from ..utils.paths import get_extension_dir_path, unused_input_path
@@ -293,8 +295,7 @@ class InputExporter:
         return new_edges
 
     def _write_guide_file(self, obj, path, props, vertex_of_uv):
-        if not self.engine.paint_is_seam_cost(props):
-            # (props.avoid_seams or props.reduce_stretching)
+        if not self.engine.supports_guided:
             return
         weights = painted_weight_by_vertex(obj)
         if not weights:
@@ -346,7 +347,7 @@ class InputExporter:
             "face_smooth": face_smooth.tolist(),
             "shading_modifiers": get_shading_modifiers(obj),
             "overrides": read_overrides(obj.data),
-            "painted_faces": painted_faces(obj.data),
+            "no_seams_faces": no_seams_faces(obj.data),
         }
 
 
@@ -386,10 +387,9 @@ def symmetry_job(symmetry):
 PendingWork = namedtuple("PendingWork", ["task", "obj", "step", "finish"])
 PREPARATION_STEPS = (
     "symmetry",
-    "painted outline",
     "segmentation",
     "preseed",
-    "painted flatten",
+    "no seams flatten",
 )
 
 
@@ -493,42 +493,23 @@ class SessionBuilder:
             self.engine,
             props,
             obj.data,
-            painted=paints_seams(obj, self.engine, props),
+            painted=paints_seams(obj, self.engine),
         )
         if check is None:
-            return self._start_painted_outline(obj, None)
+            return self._start_segmenting_or_preseed(obj, None)
         return self._wait(
             check,
             obj,
             "symmetry",
-            lambda task: self._start_painted_outline(obj, task.result()),
+            lambda task: self._start_segmenting_or_preseed(obj, task.result()),
         )
-
-    def _start_painted_outline(self, obj, symmetry):
-        if not self.engine.paints_islands(manager.props):
-            return self._start_segmenting_or_preseed(obj, symmetry)
-        from ..painted_islands import outline_work, weight_painted_faces
-
-        painted = weight_painted_faces(obj)
-        if not painted.any():
-            return self._start_segmenting_or_preseed(obj, symmetry)
-        return self._wait(
-            outline_work(obj, painted, symmetry),
-            obj,
-            "painted outline",
-            functools.partial(self._finish_painted_outline, obj=obj, symmetry=symmetry),
-        )
-
-    def _finish_painted_outline(self, task, *, obj, symmetry):
-        write_painted_faces(obj.data, task.result())
-        return self._start_segmenting_or_preseed(obj, symmetry)
 
     def _start_segmenting_or_preseed(self, obj, symmetry):
         props = manager.props
         # the proxy, the region split and the separation renumber faces and carry face attributes
         if symmetry is not None:
             symmetric = numpy.asarray(symmetry.symmetric_faces, dtype=bool)
-            write_symmetric_faces(obj.data, symmetric & ~painted_faces(obj.data))
+            write_symmetric_faces(obj.data, symmetric)
         from ..segmentation import segment_work, stored_regions
 
         nothing_to_split = (
@@ -608,14 +589,16 @@ class SessionBuilder:
 
     def _start_preseed(self, obj, symmetry, surface_modes=None, border_edges=()):
         props = manager.props
-        painted = painted_faces(obj.data)
-        if painted.any():
-            from ..no_bpy.painted_islands import borders_outside_paint, outline_edges
+        no_seams = self._no_seams_faces(obj, border_edges)
+        if no_seams.any():
+            from ..no_bpy.no_seams import outline_edges
 
-            corners, totals = loop_vertices_and_face_sizes(obj.data)
-            border_edges = borders_outside_paint(corners, totals, painted, border_edges)
-            outline = outline_edges(corners, totals, painted)
-            # region borders often run along the paint outline
+            write_no_seams_faces(obj.data, no_seams)
+            if symmetry is not None:
+                symmetric = symmetric_faces(obj.data) & ~no_seams
+                write_symmetric_faces(obj.data, symmetric)
+            outline = outline_edges(*loop_vertices_and_face_sizes(obj.data), no_seams)
+            # region borders run along the No Seams outline
             border_edges = sorted(
                 {tuple(sorted(edge)) for edge in border_edges}
                 | set(map(tuple, outline.tolist()))
@@ -630,10 +613,10 @@ class SessionBuilder:
         if entry.proxy_parts is not None:
             if parts is None:
                 parts = entry.proxy_parts
-            if painted.any():
-                from ..painted_islands import parts_without_painted
+            if no_seams.any():
+                from ..no_seams import parts_without_no_seams
 
-                parts = parts_without_painted(parts, obj.data, painted)
+                parts = parts_without_no_seams(parts, obj.data, no_seams)
             if surface_modes is not None and props.proxy_mode == "AUTO":
                 parts = parts_for_auto_proxy(
                     parts,
@@ -678,6 +661,20 @@ class SessionBuilder:
             ),
         )
 
+    def _no_seams_faces(self, obj, border_edges):
+        from ..no_bpy.no_seams import whole_marked_regions
+        from ..segmentation import no_seams_marks
+
+        mesh = obj.data
+        props = manager.props
+        marks = no_seams_marks(mesh)
+        if not self.engine.uses_no_seams(props) or not marks.any():
+            return numpy.zeros(len(marks), dtype=bool)
+        kept = face_values(mesh, KEEP_ATTRIBUTE) != 0
+        return whole_marked_regions(
+            *loop_vertices_and_face_sizes(mesh), marks & ~kept, border_edges
+        )
+
     def _make_proxy(self, obj, props, parts, surface_modes, symmetry):
         # Decimate modifiers only evaluate on objects in the scene
         bpy.context.scene.collection.objects.link(obj)
@@ -714,10 +711,10 @@ class SessionBuilder:
             and obj.data.uv_layers.active is not None
         )
         keeps_uvs = piece_keeps_uvs(obj.data)
-        if self.engine.paints_islands(props):
-            from ..painted_islands import piece_is_painted
+        if self.engine.uses_no_seams(props):
+            from ..no_seams import piece_is_no_seams
 
-            keeps_uvs = keeps_uvs or piece_is_painted(obj)
+            keeps_uvs = keeps_uvs or piece_is_no_seams(obj)
         unwrap = Unwrap(
             name=piece_name,
             input_name=input_name,
@@ -754,47 +751,53 @@ class SessionBuilder:
             border_positions=border_positions,
             border_edges=border_edges,
         )
-        painted = painted_faces(obj.data)
-        if not painted.any():
+        no_seams = no_seams_faces(obj.data)
+        if not no_seams.any():
             return separate()
-        from ..no_bpy.painted_islands import unpaint_closed_parts
+        from ..engines import ENGINES
+        from ..no_seams import flatten_and_relax_work, flatten_work
 
-        open_painted = unpaint_closed_parts(
-            *loop_vertices_and_face_sizes(obj.data), painted
-        )
-        if (open_painted != painted).any():
+        if ENGINES["OPTCUTS"].is_installed():
+            work = flatten_and_relax_work(obj, no_seams, manager.props.priority)
+        else:
             logger.add_error(
-                f"{self.inputs[obj].name}: paint covers a whole closed part,"
-                " unwrapped it normally"
+                f"{self.inputs[obj].name}: No Seams regions weren't relaxed,"
+                " download optcuts to relax them"
             )
-            painted = open_painted
-            write_painted_faces(obj.data, painted)
-        if not painted.any():
-            return separate()
-        from ..painted_islands import flatten_work
-
+            work = flatten_work(obj, no_seams)
         return self._wait(
-            flatten_work(obj, painted, manager.props.priority),
+            work,
             obj,
-            "painted flatten",
+            "no seams flatten",
             functools.partial(
-                self._finish_painted_flatten,
+                self._finish_no_seams_flatten,
                 obj=obj,
-                painted=painted,
+                no_seams=no_seams,
                 separate=separate,
             ),
         )
 
-    def _finish_painted_flatten(self, task, *, obj, painted, separate):
-        from ..painted_islands import apply_painted_uvs
+    def _finish_no_seams_flatten(self, task, *, obj, no_seams, separate):
+        from ..no_bpy.no_seams import OVERLAPPING, REFUSALS
+        from ..no_seams import apply_no_seams_uvs
 
-        flattened = task.result()
-        if flattened.overlapping_islands:
+        face_states, corner_uvs = task.result()
+        name = self.inputs[obj].name
+        for state, reason in REFUSALS.items():
+            if (face_states == state).any():
+                logger.add_error(f"{name}: {reason}")
+        if (face_states == OVERLAPPING).any():
             logger.add_error(
-                f"{self.inputs[obj].name}: a painted area overlaps itself,"
-                " paint a smaller area"
+                f"{name}: a No Seams region overlaps itself, split it with a border"
             )
-        apply_painted_uvs(obj.data, painted, flattened.corner_uvs)
+        refused = numpy.isin(face_states, list(REFUSALS))
+        flattened = no_seams.copy()
+        flattened[no_seams] = ~refused
+        if refused.any():
+            write_no_seams_faces(obj.data, flattened)
+        totals = loop_vertices_and_face_sizes(obj.data)[1][no_seams]
+        kept_corners = ~numpy.repeat(refused, totals)
+        apply_no_seams_uvs(obj.data, flattened, corner_uvs[kept_corners])
         return separate()
 
     def _separate_pieces(
