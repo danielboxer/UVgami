@@ -165,7 +165,7 @@ HUD_MIN_WIDTH_UNITS = 12
 HudButton = namedtuple("HudButton", "mode key text icon")
 HudLayout = namedtuple(
     "HudLayout",
-    "left bottom right top unit padding box_top lines_top box_bottom"
+    "left bottom right top unit padding box_padding box_top lines_top box_bottom"
     " buttons_left buttons_right buttons_bottom buttons_top",
 )
 
@@ -173,8 +173,9 @@ HudLayout = namedtuple(
 def hud_layout(context, region, title, lines, buttons):
     style = context.preferences.ui_styles[0]
     scale = context.preferences.system.ui_scale
-    unit = WIDGET_UNIT * scale
-    padding = unit / 2
+    # fractional edges snap to different pixels and leave uneven gaps around the highlight
+    unit = round(WIDGET_UNIT * scale)
+    padding = round(unit / 2)
     blf.size(FONT, style.panel_title.points * scale)
     title_width = blf.dimensions(FONT, title)[0]
     blf.size(FONT, style.widget.points * scale)
@@ -183,18 +184,20 @@ def hud_layout(context, region, title, lines, buttons):
         + 2 * unit
         + max(blf.dimensions(FONT, button.text)[0] for button in buttons)
     )
-    width = max(
-        HUD_MIN_WIDTH_UNITS * unit,
-        title_width + 2 * padding,
-        4 * padding + max(blf.dimensions(FONT, line)[0] for line in lines),
-        button_width + 2 * padding,
+    width = math.ceil(
+        max(
+            HUD_MIN_WIDTH_UNITS * unit,
+            title_width + 2 * padding,
+            4 * padding + max(blf.dimensions(FONT, line)[0] for line in lines),
+            button_width + 2 * padding,
+        )
     )
-    left = (region.width - width) / 2
+    left = (region.width - width) // 2
     bottom = padding
-    buttons_bottom = bottom + padding
+    box_padding = round(padding / 4)
+    buttons_bottom = bottom + padding + box_padding
     buttons_top = buttons_bottom + len(buttons) * unit
-    box_padding = padding / 4
-    box_bottom = buttons_top + padding / 2
+    box_bottom = buttons_top + box_padding + padding / 2
     lines_top = box_bottom + box_padding + len(lines) * unit
     box_top = lines_top + box_padding
     return HudLayout(
@@ -204,6 +207,7 @@ def hud_layout(context, region, title, lines, buttons):
         top=box_top + padding / 2 + unit,
         unit=unit,
         padding=padding,
+        box_padding=box_padding,
         box_top=box_top,
         lines_top=lines_top,
         box_bottom=box_bottom,
@@ -305,65 +309,57 @@ def draw_hud(context, title, lines, buttons, active_mode):
     title_color = (*theme.panel_title, 1.0)
     _draw_text(left + padding, top - unit + text_offset, title, title_color)
     blf.size(FONT, style.widget.points * scale)
-    box = theme.wcol_box
-    box_radius = box.roundness * unit / 2
-    _draw_rounded_box(
-        layout.buttons_left,
-        layout.box_bottom,
-        layout.buttons_right,
-        layout.box_top,
-        (box_radius,) * 4,
-        box.outline,
-    )
-    for color in (theme.panel_back, box.inner):
+    box_padding = layout.box_padding
+    buttons_left, buttons_right = layout.buttons_left, layout.buttons_right
+
+    def draw_box(box_bottom, box_top):
+        box = theme.wcol_box
+        box_radius = box.roundness * unit / 2
         _draw_rounded_box(
-            layout.buttons_left + outline,
-            layout.box_bottom + outline,
-            layout.buttons_right - outline,
-            layout.box_top - outline,
-            (box_radius - outline,) * 4,
-            color,
+            buttons_left,
+            box_bottom,
+            buttons_right,
+            box_top,
+            (box_radius,) * 4,
+            box.outline,
         )
+        for color in (theme.panel_back, box.inner):
+            _draw_rounded_box(
+                buttons_left + outline,
+                box_bottom + outline,
+                buttons_right - outline,
+                box_top - outline,
+                (box_radius - outline,) * 4,
+                color,
+            )
+
+    draw_box(layout.box_bottom, layout.box_top)
     dimmed_color = (*theme.panel_text, DIMMED_TEXT_ALPHA)
     for index, line in enumerate(lines):
         line_bottom = layout.lines_top - (index + 1) * unit
         _draw_text(
-            layout.buttons_left + padding, line_bottom + text_offset, line, dimmed_color
+            buttons_left + padding, line_bottom + text_offset, line, dimmed_color
         )
 
-    radio = theme.wcol_radio
-    button_radius = radio.roundness * unit / 2
-    buttons_left, buttons_right = layout.buttons_left, layout.buttons_right
-    _draw_rounded_box(
-        buttons_left,
-        layout.buttons_bottom,
-        buttons_right,
-        layout.buttons_top,
-        (button_radius,) * 4,
-        radio.outline,
-    )
-    inner_radius = button_radius - outline
+    draw_box(layout.buttons_bottom - box_padding, layout.buttons_top + box_padding)
+    list_item = theme.wcol_list_item
+    highlight_radius = list_item.roundness * unit / 2
     icon_size = 0.8 * unit
     for index, button in enumerate(buttons):
-        first, last = index == 0, index == len(buttons) - 1
         button_top = layout.buttons_top - index * unit
         button_bottom = button_top - unit
         active = button.mode == active_mode
-        _draw_rounded_box(
-            buttons_left + outline,
-            button_bottom + outline,
-            buttons_right - outline,
-            button_top - (outline if first else 0),
-            (
-                inner_radius if first else 0,
-                inner_radius if first else 0,
-                inner_radius if last else 0,
-                inner_radius if last else 0,
-            ),
-            radio.inner_sel if active else radio.inner,
-        )
-        text_color = (*(radio.text_sel if active else radio.text), 1.0)
-        key_color = text_color if active else (*radio.text, DIMMED_TEXT_ALPHA)
+        if active:
+            _draw_rounded_box(
+                buttons_left + box_padding,
+                button_bottom,
+                buttons_right - box_padding,
+                button_top,
+                (highlight_radius,) * 4,
+                list_item.inner_sel,
+            )
+        text_color = (*(list_item.text_sel if active else list_item.text), 1.0)
+        key_color = text_color if active else (*list_item.text, DIMMED_TEXT_ALPHA)
         _draw_text(
             buttons_left + padding, button_bottom + text_offset, button.key, key_color
         )
