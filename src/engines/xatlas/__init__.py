@@ -1,4 +1,4 @@
-from ...utils.paths import engine_output_path
+from ...utils.paths import engine_output_path, get_io_dir_paths
 from .. import EngineFailure
 from .install import XatlasInstall
 
@@ -22,6 +22,16 @@ class XatlasEngine(XatlasInstall):
             str(input_path),
             "-o",
             str(engine_output_path(input_path)),
+            "--max-cost",
+            PRIORITY_VALUES[props.priority],
+        ]
+
+    def build_shared_args(self, ctx, input_path, props, threads):
+        _, output_dir = get_io_dir_paths()
+        return [
+            *self.command_prefix(ctx),
+            "--output-dir",
+            str(output_dir),
             "--max-cost",
             PRIORITY_VALUES[props.priority],
         ]

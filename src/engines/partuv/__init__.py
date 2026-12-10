@@ -102,6 +102,18 @@ def is_ai_segmentation_available():
     return partfield is not None and partfield.is_ai_segmentation_available()
 
 
+def output_args(props):
+    _, output_dir = get_io_dir_paths()
+    return [
+        "--output-dir",
+        str(output_dir),
+        "--overwrite",
+        "--threshold",
+        PRIORITY_VALUES[props.priority],
+        "--visual",
+    ]
+
+
 @dataclass
 class PartuvRun:
     partuv_path: pathlib.Path
@@ -264,26 +276,26 @@ class PartuvEngine(CachedUpdateNotice, Engine):
         return self.build_batch_args(ctx, [input_path], props)
 
     def build_batch_args(self, ctx, input_paths, props):
-        input_dir, output_dir = get_io_dir_paths()
+        input_dir, _ = get_io_dir_paths()
         # windows caps a command line near 32k characters
         input_list = input_dir / f"{input_paths[0].stem}_inputs.txt"
         input_list.write_text(
             "\n".join(str(path) for path in input_paths) + "\n", encoding="utf-8"
         )
-        shared = [
-            "--input-list",
-            str(input_list),
-            "--output-dir",
-            str(output_dir),
-            "--overwrite",
-            "--threshold",
-            PRIORITY_VALUES[props.priority],
-            "--visual",
-        ]
+        return partfield.build_partfield_args(
+            ["--input-list", str(input_list), *output_args(props)], ctx.partuv_path
+        )
+
+    def build_shared_args(self, ctx, input_path, props, threads):
         segmentation = props.partuv.segmentation
         if segmentation == "AI":
-            return partfield.build_partfield_args(shared, ctx.partuv_path)
-        args = [str(ctx.partuv_path), *shared, "--segmentation", segmentation.lower()]
+            return None
+        args = [
+            str(ctx.partuv_path),
+            *output_args(props),
+            "--segmentation",
+            segmentation.lower(),
+        ]
         if segmentation == "TREE":
             args += ["--uvgami-tools-path", ctx.tools_path]
         return args
