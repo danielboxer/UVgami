@@ -67,7 +67,11 @@ MINIMUM_SHARE_INSIDE_PART = 0.5
 def mostly_inside(region, loop):
     loop = numpy.asarray(loop, dtype=numpy.int64)
     keys = undirected_edge_keys(loop, numpy.roll(loop, -1))
-    inside = numpy.isin(keys, region.sorted_pair_edge_keys).sum()
+    sorted_keys = region.sorted_pair_edge_keys
+    if len(sorted_keys) == 0:
+        return False
+    found = numpy.searchsorted(sorted_keys, keys).clip(max=len(sorted_keys) - 1)
+    inside = (sorted_keys[found] == keys).sum()
     return inside >= len(loop) * MINIMUM_SHARE_INSIDE_PART
 
 
