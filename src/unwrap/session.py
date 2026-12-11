@@ -662,7 +662,6 @@ class SessionBuilder:
         )
 
     def _no_seams_faces(self, obj, border_edges):
-        from ..no_bpy.no_seams import whole_marked_regions
         from ..segmentation import no_seams_marks
 
         mesh = obj.data
@@ -670,6 +669,8 @@ class SessionBuilder:
         marks = no_seams_marks(mesh)
         if not self.engine.uses_no_seams(props) or not marks.any():
             return numpy.zeros(len(marks), dtype=bool)
+        from ..no_bpy.no_seams import whole_marked_regions
+
         kept = face_values(mesh, KEEP_ATTRIBUTE) != 0
         return whole_marked_regions(
             *loop_vertices_and_face_sizes(mesh), marks & ~kept, border_edges
