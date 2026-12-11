@@ -12,9 +12,42 @@
       "copyright": [
         "2022-2026 Daniel Boxer"
       ],
+      "id": "uvgami_main",
+      "name": "UVgami",
+      "version": "2.6.0",
+      "blender_version_min": "4.3.0",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "linux-x64",
+        "macos-arm64"
+      ],
+      "tagline": "Automatic UV unwrapping",
+      "website": "https://uvgami.com",
+      "tags": [
+        "UV"
+      ],
+      "permissions": {
+        "files": "Import/export OBJ",
+        "network": "Download the unwrapping engines"
+      },
+      "archive_url": "https://github.com/danielboxer/UVgami/releases/download/v2.6.0/UVgami.zip",
+      "archive_size": 3023792,
+      "archive_hash": "sha256:71ee0cf66dbb6725ab24d7966506dd395a036e7704655b7e0cca72d5b6f53cbc"
+    },
+    {
+      "schema_version": "1.0.0",
+      "maintainer": "Daniel Boxer <daniel@uvgami.com>",
+      "type": "add-on",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "copyright": [
+        "2022-2026 Daniel Boxer"
+      ],
       "id": "uvgami",
       "name": "UVgami",
-      "version": "2.5.0",
+      "version": "2.5.1",
       "blender_version_min": "4.3.0",
       "tagline": "Automatic UV unwrapping",
       "website": "https://uvgami.com",
@@ -25,9 +58,9 @@
         "files": "Import/export OBJ",
         "network": "Download the unwrapping engines"
       },
-      "archive_url": "https://github.com/danielboxer/UVgami/releases/download/v2.5.0/UVgami.zip",
-      "archive_size": 2845171,
-      "archive_hash": "sha256:2149d14bb2fcf07930f5c268003fa71e5f95842a72af5727f56ef907f2b96d00"
+      "archive_url": "https://uvgami.com/downloads/uvgami-2.5.1.zip",
+      "archive_size": 2848252,
+      "archive_hash": "sha256:1619d8a7bac05b2af96f9f03c7806d3c929419c0ffb3713e927b669b68fc8008"
     }
   ]
 }
