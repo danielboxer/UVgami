@@ -142,7 +142,8 @@ addon_keymaps = []
 def register():
     # add-ons with the old uvgami id register the same classes and Scene.uvgami
     for name in bpy.context.preferences.addons.keys():
-        if name.startswith("bl_ext.") and name.endswith(".uvgami"):
+        is_old_id = name.startswith("bl_ext.") and name.endswith(".uvgami")
+        if is_old_id and name != __package__:
             addon_utils.disable(name, default_set=True, refresh_handled=True)
     load_custom_icons()
     for cls in classes:
