@@ -26,7 +26,6 @@ from ..proxy import (
     proxy_trigger_faces,
 )
 from ..segmentation import (
-    REGION_ATTRIBUTE,
     clear_regions,
     no_seams_marks,
     segment_work,
@@ -76,6 +75,7 @@ REGION_COLORS = (
     (0.7, 0.45, 0.25, 0.5),
 )
 HOVERED_PART_COLOR = (1.0, 0.9, 0.1, 0.35)
+HARD_COLOR = (0.0, 0.0, 0.0, 0.85)
 NO_SEAMS_COLOR = (1.0, 0.0, 0.0, 0.65)
 ORGANIC = SURFACE_MODE_CODES["ORGANIC"]
 HARD = SURFACE_MODE_CODES["HARD"]
@@ -239,24 +239,41 @@ PART_MODE_OF_CODE = {
 }
 
 
+def region_fills(labels, touching):
+    drawn = numpy.unique(labels[labels > 0]).tolist()
+    color_of_label = {}
+    for label in sorted(drawn, key=lambda label: -len(touching.get(label, ()))):
+        used = [
+            color_of_label[other]
+            for other in touching.get(label, ())
+            if other in color_of_label
+        ]
+        taken = list(color_of_label.values())
+        color_of_label[label] = min(
+            range(len(REGION_COLORS)),
+            key=lambda color: (used.count(color), taken.count(color)),
+        )
+    return [(labels == label, REGION_COLORS[color_of_label[label]]) for label in drawn]
+
+
 class PlanSession:
-    def __init__(self, obj, engine, props, result):
+    def __init__(self, obj, engine, props, result, plan_mode):
         mesh = obj.data
         self.obj = obj
         self.engine = engine
         self.props = props
+        self.plan_mode = plan_mode
+        self.hover_mode = plan_mode
         self.symmetry = result.symmetry
         self.global_modes = result.global_modes
         self.proxy_modes = result.proxy_modes
         positions = vertex_position_array(mesh)
         self.bvh = BVHTree.FromPolygons(positions.tolist(), face_vertices(mesh))
-        self.part_counts = part_triangles(mesh)
+        part_counts = part_triangles(mesh)
         corners, totals = loop_vertices_and_face_sizes(mesh)
         self.triangles_per_face = totals - 2
-        face_labels = self.part_counts.vertex_labels[corners[face_starts(totals)]]
-        self.face_loose_part = numpy.searchsorted(
-            self.part_counts.part_labels, face_labels
-        )
+        face_labels = part_counts.vertex_labels[corners[face_starts(totals)]]
+        self.face_loose_part = numpy.searchsorted(part_counts.part_labels, face_labels)
         matrix = numpy.array(obj.matrix_world)
         triangle_corners, self.triangle_faces = lifted_triangles(mesh, positions, 0.0)
         self.triangle_corners = triangle_corners @ matrix[:3, :3].T + matrix[:3, 3]
@@ -274,7 +291,7 @@ class PlanSession:
 
         self.regions = None
         segments = result.segments
-        if segments is not None and segments.region_count:
+        if segments is not None and segments.fine_labels.any():
             partners = {}
             if self.symmetry is not None:
                 partners = mesh_mirror_partners(
@@ -303,6 +320,15 @@ class PlanSession:
         self.modes = numpy.where(overridden != 0, overridden, self.global_modes)
         self._regions_changed()
 
+    def set_plan_mode(self, plan_mode):
+        self.plan_mode = plan_mode
+        self.hover_mode = plan_mode
+        self._regions_changed()
+
+    def set_hover_mode(self, hover_mode, region):
+        self.hover_mode = hover_mode
+        self.clear_hover(region)
+
     def marks_no_seams(self):
         return self.regions is not None and self.engine.uses_no_seams(self.props)
 
@@ -320,32 +346,18 @@ class PlanSession:
         if self.marks_no_seams():
             self.no_seams = fully_marked(labels, self.marks) & (labels > 0)
             labels[self.no_seams] = 0
-        organic = (self.modes == ORGANIC) & unwrapped
-        labels[~organic] = 0
-        outside_regions = organic & ~self.no_seams & (labels == 0)
+        outside_regions = unwrapped & ~self.no_seams & (labels == 0)
         labels[outside_regions] = (
             region_count + 1 + self.face_loose_part[outside_regions]
         )
-        drawn = numpy.unique(labels[labels > 0]).tolist()
-        color_of_label = {}
-        for label in sorted(drawn, key=lambda label: -len(touching.get(label, ()))):
-            used = [
-                color_of_label[other]
-                for other in touching.get(label, ())
-                if other in color_of_label
-            ]
-            taken = list(color_of_label.values())
-            color_of_label[label] = min(
-                range(len(REGION_COLORS)),
-                key=lambda color: (used.count(color), taken.count(color)),
-            )
-        fills = [
-            (labels == label, REGION_COLORS[color_of_label[label]]) for label in drawn
-        ]
+        if self.plan_mode == "PARTS":
+            fills = [((self.modes == HARD) & unwrapped, HARD_COLOR)]
+        else:
+            fills = region_fills(labels, touching)
         self.fill_shapes = [
             self._fill(faces, color) for faces, color in fills if faces.any()
         ]
-        if self.no_seams.any():
+        if self.no_seams.any() and self.plan_mode != "PARTS":
             self.fill_shapes.append(self._fill(self.no_seams, NO_SEAMS_COLOR))
         kept_triangles = self.kept[self.triangle_faces]
         if self.triangle_uvs is not None and kept_triangles.any():
@@ -366,45 +378,23 @@ class PlanSession:
 
     def _lines(self):
         lines = []
-        part_count = len(self.part_counts.part_labels)
+        if self.engine.unset_surface_mode(self.props) == "AUTO":
+            for mode, noun in ((HARD, "hard surface part"), (ORGANIC, "organic part")):
+                parts = self.face_loose_part[~self.kept & (self.modes == mode)]
+                if len(parts):
+                    lines.append(count_label(len(numpy.unique(parts)), noun))
         kept_count = len(numpy.unique(self.face_loose_part[self.kept]))
-        unwrapped_count = part_count - kept_count
-        counts = []
-        if self.engine.supports_hard_surface:
-            hard = (self.modes == HARD) & ~self.kept
-            hard_count = len(numpy.unique(self.face_loose_part[hard]))
-            if unwrapped_count - hard_count:
-                counts.append(f"{unwrapped_count - hard_count} organic")
-            if hard_count:
-                counts.append(f"{hard_count} hard surface")
-        if unwrapped_count:
-            noun = "part" if unwrapped_count == 1 else "parts"
-            counted = ", ".join(counts) if counts else str(unwrapped_count)
-            lines.append(f"{counted} {noun}")
         if kept_count:
             verb = "keeps" if kept_count == 1 else "keep"
             lines.append(f"{count_label(kept_count, 'part')} {verb} UVs")
 
-        if self.regions is not None:
-            edited = REGION_ATTRIBUTE in self.obj.data.attributes
-            lines.append(
-                count_label(self.regions.part_count, "region")
-                + (" (edited)" if edited else "")
-            )
-
         if self.symmetry is not None:
-            axis = self.symmetry.axis
-            line = (
-                f"Mostly symmetrical on {axis}"
-                if self.symmetry.kind == "WHOLE"
-                else f"Symmetrical on {axis}"
-            )
+            if self.symmetry.kind == "WHOLE":
+                lines.append(f"Mostly symmetrical on {self.symmetry.axis}")
             left_out = self.face_loose_part[~self.symmetry.symmetric_faces]
             if len(left_out):
-                line += (
-                    f", {count_label(len(numpy.unique(left_out)), 'part')} not mirrored"
-                )
-            lines.append(line)
+                left_out_count = len(numpy.unique(left_out))
+                lines.append(f"{count_label(left_out_count, 'part')} not mirrored")
         elif self.engine.uses_symmetry(self.props):
             lines.append("Not symmetrical")
 
@@ -429,7 +419,8 @@ class PlanSession:
                 )
             trigger = proxy_trigger_faces(self.props)
             proxied = int((triangle_counts > trigger).sum())
-            lines.append(count_label(proxied, "proxy part"))
+            if proxied:
+                lines.append(count_label(proxied, "proxy part"))
         return lines
 
     def _unwrap_pieces(self):
@@ -620,8 +611,10 @@ class PlanSession:
                 shape = self._fill(faces, HOVERED_PART_COLOR)
                 self.region_hover_batches[region] = (shape, shape_batch(shape))
             items.append(self.region_hover_batches[region])
-        if self.regions is not None:
+        if self.regions is not None and self.hover_mode == "REGIONS":
             items.extend(self.regions.draw_items())
+        elif self.regions is not None and self.hover_mode == "NO_SEAMS":
+            items.extend(self.regions.on_border_items())
         if self.static_batches is None:
             self.static_batches = [
                 (shape, shape_batch(shape)) for shape in self.plane_shapes
@@ -846,7 +839,13 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         if over_side_region:
             return {"PASS_THROUGH"}
         if event.type == "MOUSEMOVE":
-            self._hover(context, event)
+            self._hover(context, event, ctrl_held=event.ctrl)
+            return {"PASS_THROUGH"}
+        if event.type in ("LEFT_CTRL", "RIGHT_CTRL") and event.value in (
+            "PRESS",
+            "RELEASE",
+        ):
+            self._hover(context, event, ctrl_held=event.value == "PRESS")
             return {"PASS_THROUGH"}
         if event.type != "LEFTMOUSE" or event.value != "PRESS":
             return {"PASS_THROUGH"}
@@ -872,13 +871,18 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         tag_redraw()
         return {"RUNNING_MODAL"}
 
-    def _hover(self, context, event):
+    def _hover(self, context, event, ctrl_held):
+        marks_with_ctrl = _mode == "REGIONS" and ctrl_held and _session.marks_no_seams()
+        hover_mode = "NO_SEAMS" if marks_with_ctrl else _mode
+        cleared = hover_mode != _session.hover_mode
+        if cleared:
+            _session.set_hover_mode(hover_mode, context.region)
         hover = {
             "REGIONS": _session.hover_regions,
             "NO_SEAMS": _session.hover_no_seams,
             "PARTS": _session.hover_part,
-        }[_mode]
-        if hover(context.region, event):
+        }[hover_mode]
+        if hover(context.region, event) or cleared:
             # status_text_set redraws the status bar
             context.workspace.status_text_set(_draw_status)
             tag_redraw(("WINDOW",))
@@ -887,8 +891,9 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         global _mode
         _mode = mode
         if _session is not None:
+            _session.set_plan_mode(mode)
             _session.clear_hover(context.region)
-            self._hover(context, event)
+            self._hover(context, event, ctrl_held=event.ctrl)
         context.workspace.status_text_set(_draw_status)
         tag_redraw()
         return {"RUNNING_MODAL"}
@@ -900,7 +905,9 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                 return True
             run, _run = _run, None
             try:
-                _session = PlanSession(self.obj, run.engine, run.props, run.result())
+                _session = PlanSession(
+                    self.obj, run.engine, run.props, run.result(), _mode
+                )
             finally:
                 run.close()
         except (EngineError, WorkerError) as error:

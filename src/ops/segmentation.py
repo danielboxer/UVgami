@@ -57,6 +57,7 @@ def closest_points_on_segments(starts, ends, point):
 BORDER_COLOR = (0.05, 0.05, 0.05, 1.0)
 HOVER_COLOR = (1.0, 0.9, 0.1, 1.0)
 OFF_BORDER_COLOR = (0.35, 0.35, 0.35, 0.45)
+LOOP_LINE_WIDTH = LINE_WIDTH * 0.75
 BORDER_PICK_PIXELS = 30
 # pocket borders inside closed lips are within two pixels of the lip loops in front of them
 BORDER_FIRST_PIXELS = 8
@@ -301,7 +302,7 @@ class RegionEditor:
             on_border = numpy.isin(edge_keys, undirected_edge_keys(*border_edges.T))
             # drawn loops along eye socket borders cover the border line
             shape = self._line_shape(
-                edges[~on_border], OFF_BORDER_COLOR, LINE_WIDTH / 2
+                edges[~on_border], OFF_BORDER_COLOR, LOOP_LINE_WIDTH
             )
             drawn = DrawnLoops(edges, loop_of_edge, loops, shape)
         self.drawn_loops[part_regions] = drawn
@@ -389,7 +390,7 @@ class RegionEditor:
         if side is None:
             return None
         edges = numpy.stack([loop, numpy.roll(loop, -1)], axis=1)
-        shape = self._line_shape(edges, HOVER_COLOR, LINE_WIDTH / 2)
+        shape = self._line_shape(edges, HOVER_COLOR, LINE_WIDTH)
         return LoopCandidate(side, loop, numpy.sort(edges, axis=1), shape)
 
     def add_loops(self, candidates):
@@ -525,11 +526,17 @@ class RegionEditor:
             self._edge_flags(sorted(self.loop_edges)),
         )
 
-    def draw_items(self):
+    def on_border_items(self):
+        return self._border_items(
+            pair for pair in self.border_shapes if pair in self.on
+        )
+
+    def _border_items(self, pairs):
         items = []
-        for pair, shape in self.border_shapes.items():
+        for pair in pairs:
             if pair[0] in self.hidden_regions:
                 continue
+            shape = self.border_shapes[pair]
             hovered = pair in self.hovered_borders
             if hovered:
                 color = HOVER_COLOR
@@ -545,6 +552,10 @@ class RegionEditor:
                     self.border_batches[pair],
                 )
             )
+        return items
+
+    def draw_items(self):
+        items = self._border_items(self.border_shapes)
         drawn = self.drawn_loops.get(self.hovered_part)
         if drawn is not None and len(drawn.shape.positions):
             if self.hovered_part not in self.drawn_loop_batches:
@@ -554,5 +565,5 @@ class RegionEditor:
             key = (self.hovered_loop_key, index)
             if key not in self.loop_batches:
                 self.loop_batches[key] = shape_batch(loop.shape)
-            items.append((loop.shape, self.loop_batches[key]))
+            items.append((loop.shape._replace(on_top=True), self.loop_batches[key]))
         return items
