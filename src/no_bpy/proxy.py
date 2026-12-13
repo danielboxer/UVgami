@@ -12,6 +12,30 @@ from .engine_run import (
 )
 from .mesh import corners_of_faces, face_starts, transform_positions
 
+DecimatedPart = namedtuple(
+    "DecimatedPart", "positions vertices triangles source_triangles"
+)
+
+
+def decimate_part(command, workdir, positions, triangles, target):
+    arrays = [
+        numpy.array([len(positions), len(triangles), target, 0, 0, 1], dtype=INTEGER),
+        numpy.asarray(positions, dtype=numpy.float32),
+        numpy.asarray(triangles, dtype=numpy.uint32),
+    ]
+
+    def read(data):
+        take = packed_reader(data)
+        vertices, faces = take(INTEGER, 2).tolist()
+        return DecimatedPart(
+            take(FLOAT, vertices * 3).reshape(-1, 3),
+            take(numpy.uint32, vertices),
+            take(numpy.uint32, faces * 3).reshape(-1, 3),
+            take(numpy.uint32, faces),
+        )
+
+    return start_packed(command, workdir, "proxy-decimate", arrays, read).result()
+
 
 def dense_in_proxy_space(dense, proxy):
     matrix = numpy.linalg.inv(proxy["matrix"]) @ numpy.asarray(

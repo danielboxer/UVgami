@@ -10,7 +10,7 @@ from .hard_surface import apply_seams
 from .no_bpy import SURFACE_MODE_CODES, fit_uvs_keeping_area
 from .no_bpy.mesh import face_starts, lowest_index_part_labels
 from .no_bpy.mesh_reads import vertex_normal_array
-from .no_bpy.proxy import dense_subset, start_proxy_transfer
+from .no_bpy.proxy import decimate_part, dense_subset, start_proxy_transfer
 from .symmetry import cut_on_axis, mirror_geometry, part_geometry
 from .unwrap.job import Transfer, apply_island_uvs_and_seams, island_edges_on_mesh
 from .utils.mesh import (
@@ -95,43 +95,37 @@ def make_proxy(obj, trigger_faces, parts=None):
     if not needs_proxy(obj, trigger_faces, parts):
         return False
     labels, part_labels, counts = parts
-    over = numpy.flatnonzero(counts > trigger_faces).tolist()
-    triangles = triangle_count(obj)
-
-    modifiers = []
-    groups = []
-    # each decimate ratio is a fraction of the previous modifier's output
-    remaining = triangles
-    for part in over:
-        target = remaining - (int(counts[part]) - PROXY_TARGET_FACES)
-        modifier = obj.modifiers.new("UVgami Proxy", "DECIMATE")
-        modifier.ratio = target / remaining
-        remaining = target
-        modifiers.append(modifier)
-        if len(part_labels) > 1:
-            group = obj.vertex_groups.new(name="UVgami Proxy")
-            part_vertices = numpy.flatnonzero(labels == part_labels[part])
-            group.add(part_vertices.tolist(), 1.0, "REPLACE")
-            modifier.vertex_group = group.name
-            groups.append(group)
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    # preserve_all_data_layers runs the decimate a second time
-    baked = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
-
-    for modifier in modifiers:
-        obj.modifiers.remove(modifier)
-    # swapping in the baked mesh drops the object's group list
-    for group in groups:
-        obj.vertex_groups.remove(group)
-    stale = obj.data
-    obj.data = baked
-    bpy.data.meshes.remove(stale)
-
-    if triangle_count(obj) == triangles:
-        # hidden objects are left out of the depsgraph
-        raise RuntimeError(f"{obj.name} was not decimated, it has to be visible")
-
-    clean_proxy(obj)
+    mesh = obj.data
+    positions = vertex_position_array(mesh)
+    triangles = numpy.empty((len(mesh.loop_triangles), 3), dtype=numpy.int32)
+    mesh.loop_triangles.foreach_get("vertices", triangles.ravel())
+    triangle_faces = numpy.empty(len(triangles), dtype=numpy.int32)
+    mesh.loop_triangle_polygons.foreach_get("value", triangle_faces)
+    triangle_labels = labels[triangles[:, 0]]
+    bm = new_bmesh(obj)
+    vertices = list(bm.verts)
+    faces = list(bm.faces)
+    replaced = []
+    for label in part_labels[counts > trigger_faces]:
+        selected = triangle_labels == label
+        used, local = numpy.unique(triangles[selected], return_inverse=True)
+        part = decimate_part(
+            tools_command(),
+            get_extension_dir_path() / "proxy",
+            positions[used],
+            local.reshape(-1, 3),
+            PROXY_TARGET_FACES,
+        )
+        proxy_vertices = [
+            bm.verts.new(position, vertices[source])
+            for position, source in zip(part.positions.tolist(), used[part.vertices])
+        ]
+        source_faces = triangle_faces[selected][part.source_triangles]
+        for triangle, source in zip(part.triangles.tolist(), source_faces):
+            bm.faces.new([proxy_vertices[index] for index in triangle], faces[source])
+        replaced.extend(vertices[index] for index in used.tolist())
+    bmesh.ops.delete(bm, geom=replaced, context="VERTS")
+    set_bmesh(bm, obj)
     return True
 
 
@@ -186,61 +180,6 @@ def mirror_proxy(obj, symmetry):
 
     source_faces = numpy.arange(len(obj.data.polygons), dtype=numpy.int32)
     return values_carried_through(obj, SOURCE_FACE_ATTRIBUTE, source_faces, mirror)
-
-
-FOLD_DOT = -0.8
-# flips can fold another triangle
-UNFOLD_ROUNDS = 5
-
-
-def clean_proxy(obj):
-    bm = new_bmesh(obj)
-    # collapse decimation leaves loose vertices and folded triangles
-    loose = [vertex for vertex in bm.verts if not vertex.link_faces]
-    if loose:
-        bmesh.ops.delete(bm, geom=loose, context="VERTS")
-    unfold(bm)
-    set_bmesh(bm, obj)
-
-
-def unfold(bm):
-    for _ in range(UNFOLD_ROUNDS):
-        bm.normal_update()
-        inverted = [face for face in bm.faces if _inverted(face)]
-        if not inverted:
-            return
-        for face in inverted:
-            # earlier flips next to the face can remove it
-            if face.is_valid:
-                _flip(max(face.edges, key=lambda edge: edge.calc_length()))
-
-
-def _flip(edge):
-    if len(edge.link_faces) != 2:
-        return
-    apexes = [
-        next(vert for vert in face.verts if vert not in edge.verts)
-        for face in edge.link_faces
-    ]
-    if apexes[0] is apexes[1]:
-        return
-    if any(other.other_vert(apexes[0]) is apexes[1] for other in apexes[0].link_edges):
-        return
-    # bmesh.ops.rotate_edges leaves a folded edge as it is
-    quad = bmesh.utils.face_join(edge.link_faces)
-    bmesh.utils.face_split(quad, apexes[0], apexes[1])
-
-
-def _inverted(face):
-    folded = any(
-        len(edge.link_faces) == 2
-        and edge.link_faces[0].normal.dot(edge.link_faces[1].normal) < FOLD_DOT
-        for edge in face.edges
-    )
-    if not folded:
-        return False
-    around = sum((vert.normal for vert in face.verts), Vector())
-    return face.normal.dot(around) < 0
 
 
 # # two copies of a model line up at any placement or size

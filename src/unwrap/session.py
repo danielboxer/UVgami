@@ -677,8 +677,6 @@ class SessionBuilder:
         )
 
     def _make_proxy(self, obj, props, parts, surface_modes, symmetry):
-        # Decimate modifiers only evaluate on objects in the scene
-        bpy.context.scene.collection.objects.link(obj)
         trigger_faces = proxy_trigger_faces(props)
         if surface_modes is None:
             make_proxy(obj, trigger_faces, parts)
@@ -686,7 +684,6 @@ class SessionBuilder:
             surface_modes = make_proxy_with_modes(
                 obj, trigger_faces, parts, surface_modes
             )
-        bpy.context.scene.collection.objects.unlink(obj)
         if symmetry is None:
             return surface_modes
         source_faces = mirror_proxy(obj, symmetry)

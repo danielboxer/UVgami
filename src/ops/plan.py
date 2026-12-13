@@ -225,6 +225,11 @@ class PlanRun:
 SurfaceHit = namedtuple("SurfaceHit", "face point")
 PlanState = namedtuple("PlanState", "regions overrides marks")
 PickedOverrides = namedtuple("PickedOverrides", "surface_mode global_modes keeps_uvs")
+SummaryCounts = namedtuple(
+    "SummaryCounts",
+    "hard_surface_parts organic_parts kept_parts not_mirrored_parts"
+    " no_seams_regions proxy_parts",
+)
 PART_MODE_ITEMS = [
     ("GLOBAL", "Global", "Use the Mode setting above"),
     *(
@@ -374,34 +379,20 @@ class PlanSession:
             )
         self.fill_batches = None
         self.region_hover_batches = {}
-        self.lines = self._lines()
+        self.summary_counts = self._summary_counts()
+        self.lines = self._lines(self.summary_counts)
 
-    def _lines(self):
-        lines = []
-        if self.engine.unset_surface_mode(self.props) == "AUTO":
-            for mode, noun in ((HARD, "hard surface part"), (ORGANIC, "organic part")):
-                parts = self.face_loose_part[~self.kept & (self.modes == mode)]
-                if len(parts):
-                    lines.append(count_label(len(numpy.unique(parts)), noun))
-        kept_count = len(numpy.unique(self.face_loose_part[self.kept]))
-        if kept_count:
-            verb = "keeps" if kept_count == 1 else "keep"
-            lines.append(f"{count_label(kept_count, 'part')} {verb} UVs")
+    def _summary_counts(self):
+        def part_count(faces):
+            return len(numpy.unique(self.face_loose_part[faces]))
 
+        not_mirrored_parts = 0
         if self.symmetry is not None:
-            if self.symmetry.kind == "WHOLE":
-                lines.append(f"Mostly symmetrical on {self.symmetry.axis}")
-            left_out = self.face_loose_part[~self.symmetry.symmetric_faces]
-            if len(left_out):
-                left_out_count = len(numpy.unique(left_out))
-                lines.append(f"{count_label(left_out_count, 'part')} not mirrored")
-        elif self.engine.uses_symmetry(self.props):
-            lines.append("Not symmetrical")
-
+            not_mirrored_parts = part_count(~self.symmetry.symmetric_faces)
+        no_seams_regions = 0
         if self.no_seams.any():
-            no_seams_count = len(numpy.unique(self.regions.joined[self.no_seams]))
-            lines.append(count_label(no_seams_count, "No Seams region"))
-
+            no_seams_regions = len(numpy.unique(self.regions.joined[self.no_seams]))
+        proxy_parts = 0
         if self.engine.uses_proxy(self.props):
             pieces = self._unwrap_pieces()
             # No Seams regions are never proxied, see parts_without_no_seams
@@ -418,9 +409,42 @@ class PlanSession:
                     self.engine.auto_proxy_hard_surface_faces,
                 )
             trigger = proxy_trigger_faces(self.props)
-            proxied = int((triangle_counts > trigger).sum())
-            if proxied:
-                lines.append(count_label(proxied, "proxy part"))
+            proxy_parts = int((triangle_counts > trigger).sum())
+        return SummaryCounts(
+            hard_surface_parts=part_count(~self.kept & (self.modes == HARD)),
+            organic_parts=part_count(~self.kept & (self.modes == ORGANIC)),
+            kept_parts=part_count(self.kept),
+            not_mirrored_parts=not_mirrored_parts,
+            no_seams_regions=no_seams_regions,
+            proxy_parts=proxy_parts,
+        )
+
+    def _lines(self, counts):
+        lines = []
+        if self.engine.unset_surface_mode(self.props) == "AUTO":
+            if counts.hard_surface_parts:
+                lines.append(
+                    count_label(counts.hard_surface_parts, "hard surface part")
+                )
+            if counts.organic_parts:
+                lines.append(count_label(counts.organic_parts, "organic part"))
+        if counts.kept_parts:
+            verb = "keeps" if counts.kept_parts == 1 else "keep"
+            lines.append(f"{count_label(counts.kept_parts, 'part')} {verb} UVs")
+
+        if self.symmetry is not None:
+            if self.symmetry.kind == "WHOLE":
+                lines.append(f"Mostly symmetrical on {self.symmetry.axis}")
+            if counts.not_mirrored_parts:
+                not_mirrored = count_label(counts.not_mirrored_parts, "part")
+                lines.append(f"{not_mirrored} not mirrored")
+        elif self.engine.uses_symmetry(self.props):
+            lines.append("Not symmetrical")
+
+        if counts.no_seams_regions:
+            lines.append(count_label(counts.no_seams_regions, "No Seams region"))
+        if counts.proxy_parts:
+            lines.append(count_label(counts.proxy_parts, "proxy part"))
         return lines
 
     def _unwrap_pieces(self):
@@ -439,7 +463,8 @@ class PlanSession:
 
     def set_props(self, props):
         self.props = props
-        self.lines = self._lines()
+        self.summary_counts = self._summary_counts()
+        self.lines = self._lines(self.summary_counts)
 
     def _hit_under(self, region, event):
         x, y = event.mouse_region_x, event.mouse_region_y
