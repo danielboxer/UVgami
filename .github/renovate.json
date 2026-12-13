@@ -4,9 +4,9 @@
 		"config:recommended",
 		"helpers:pinGitHubActionDigests",
 		":configMigration",
-		"group:all",
-		"schedule:monthly"
+		"group:all"
 	],
+	"schedule": ["* * 1-7 * *"],
 	"timezone": "America/Toronto",
 	"updateNotScheduled": false,
 	"enabledManagers": ["github-actions"],
