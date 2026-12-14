@@ -668,3 +668,90 @@ def drawn_loops(edge_loops, region):
             loops.append(loop)
             lengths.append(length)
     return untouching_loops(loops, lengths)
+
+
+# loops from head to feet on the web Body sample have at most a third of their edges in the hovered part
+MINIMUM_SHARE_INSIDE_PART = 0.5
+
+
+def mostly_inside(region, loop):
+    loop = numpy.asarray(loop, dtype=numpy.int64)
+    keys = undirected_edge_keys(loop, numpy.roll(loop, -1))
+    sorted_keys = region.sorted_pair_edge_keys
+    if len(sorted_keys) == 0:
+        return False
+    found = numpy.searchsorted(sorted_keys, keys).clip(max=len(sorted_keys) - 1)
+    inside = (sorted_keys[found] == keys).sum()
+    return inside >= len(loop) * MINIMUM_SHARE_INSIDE_PART
+
+
+LoopInputs = namedtuple("LoopInputs", "mesh face_pairs fine joined regions_of_part")
+
+
+class PartLoops:
+    def __init__(self, inputs, *, edge_loops=None):
+        self.face_pairs = inputs.face_pairs
+        self.fine = inputs.fine
+        self.joined = inputs.joined
+        self.regions_of_part = inputs.regions_of_part
+        self.loop_regions = {}
+        self.edge_loops = (
+            edge_loops if edge_loops is not None else EdgeLoops(*inputs.mesh)
+        )
+        corners = inputs.mesh.corners
+        vertex_count = len(inputs.mesh.positions)
+        face_of_corner = self.edge_loops.face_of_corner
+        unlabeled = self.fine[face_of_corner] == 0
+        outside = numpy.bincount(corners[unlabeled], minlength=vertex_count)
+        self.labeled_interior = ((outside == 0) & ~self.edge_loops.boundary).tolist()
+        self.vertex_corner_counts = numpy.bincount(corners, minlength=vertex_count)
+        self.vertex_corner_starts = face_starts(self.vertex_corner_counts)
+        self.vertex_faces = face_of_corner[numpy.argsort(corners, kind="stable")]
+
+    def update_parts(self, inputs):
+        unchanged = set(self.regions_of_part[1:]).intersection(
+            inputs.regions_of_part[1:]
+        )
+        unchanged_regions = set().union(*unchanged)
+        if self.fine is not inputs.fine:
+            changed = self.fine != inputs.fine
+            unchanged_regions.difference_update(numpy.unique(self.fine[changed]))
+            unchanged_regions.difference_update(numpy.unique(inputs.fine[changed]))
+        affected = set()
+        for regions in list(self.loop_regions):
+            if not unchanged_regions.issuperset(regions):
+                # quad loops can cross into another part, which changes the faces on either side
+                affected.update(regions)
+                del self.loop_regions[regions]
+        self.fine = inputs.fine
+        self.joined = inputs.joined
+        self.regions_of_part = inputs.regions_of_part
+        return {part for part in unchanged if affected.isdisjoint(part)}
+
+    def around(self, loop):
+        corners = corners_of_faces(
+            self.vertex_corner_starts, self.vertex_corner_counts, loop
+        )
+        touching = self.vertex_faces[corners]
+        parts = numpy.unique(self.joined[touching]).tolist()
+        return self.region(
+            tuple(sorted(sum((self.regions_of_part[part] for part in parts), ())))
+        )
+
+    def region(self, part_regions):
+        if part_regions not in self.loop_regions:
+            self.loop_regions[part_regions] = LoopRegion(
+                self.edge_loops, numpy.isin(self.fine, part_regions), self.face_pairs
+            )
+        return self.loop_regions[part_regions]
+
+    def through(self, part_regions):
+        part_region = self.region(part_regions)
+        if not part_region.mostly_quads:
+            return drawn_loops(self.edge_loops, part_region)
+        return [
+            loop
+            for loop in self.edge_loops.quad_loops(part_region, self.labeled_interior)
+            if mostly_inside(part_region, loop)
+            and far_side_spans(self.around(loop), loop) is not None
+        ]

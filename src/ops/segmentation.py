@@ -6,11 +6,10 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Vector
 
 from ..no_bpy.edge_loops import (
-    EdgeLoops,
-    LoopRegion,
-    drawn_loops,
-    far_side_spans,
+    LoopInputs,
+    PartLoops,
     loop_side,
+    mostly_inside,
 )
 from ..no_bpy.mesh import (
     faces_from_arrays,
@@ -30,8 +29,7 @@ from ..no_bpy.symmetry import face_partners, region_partners
 from ..segmentation import stored_loop_edges, write_regions
 from ..utils.mesh import (
     edge_vertex_pairs,
-    loop_vertices_and_face_sizes,
-    vertex_position_array,
+    mesh_arrays,
 )
 from .plan_drawing import (
     LINE_NUDGE,
@@ -61,58 +59,48 @@ LOOP_LINE_WIDTH = LINE_WIDTH * 0.75
 BORDER_PICK_PIXELS = 30
 # pocket borders inside closed lips are within two pixels of the lip loops in front of them
 BORDER_FIRST_PIXELS = 8
-# loops from head to feet on the web Body sample have at most a third of their edges in the hovered part
-MINIMUM_SHARE_INSIDE_PART = 0.5
 
 
-def mostly_inside(region, loop):
-    loop = numpy.asarray(loop, dtype=numpy.int64)
-    keys = undirected_edge_keys(loop, numpy.roll(loop, -1))
-    sorted_keys = region.sorted_pair_edge_keys
-    if len(sorted_keys) == 0:
-        return False
-    found = numpy.searchsorted(sorted_keys, keys).clip(max=len(sorted_keys) - 1)
-    inside = (sorted_keys[found] == keys).sum()
-    return inside >= len(loop) * MINIMUM_SHARE_INSIDE_PART
-
-
-class RegionEditor:
-    def __init__(self, obj, segments, partners):
-        mesh = obj.data
-        self.obj = obj
-        self.positions = vertex_position_array(mesh)
-        corners, totals = loop_vertices_and_face_sizes(mesh)
-        self.face_corners = faces_from_arrays(corners, totals)
-        face_of_corner = numpy.repeat(numpy.arange(len(totals)), totals)
-        self.faces_of_vertex = faces_from_arrays(
-            face_of_corner[numpy.argsort(corners, kind="stable")],
-            numpy.bincount(corners, minlength=len(self.positions)),
-        )
-        self.vertex_partners = numpy.full(len(self.positions), -1, dtype=numpy.int64)
-        self.vertex_partners[list(partners)] = list(partners.values())
-        self.face_partners = face_partners(corners, totals, self.vertex_partners)
-        self.face_pairs = edge_face_pairs(corners, totals)
-        self.edge_loops = EdgeLoops(self.positions, corners, totals)
-        self.loop_edges = set()
-        if segments.hand_edited:
-            self.loop_edges = set(map(tuple, stored_loop_edges(mesh).tolist()))
+class RegionGeometry:
+    def __init__(self, mesh, arrays):
+        self.arrays = arrays
+        self.faces = faces_from_arrays(arrays.corners, arrays.totals)
+        self.face_pairs = edge_face_pairs(arrays.corners, arrays.totals)
         edge_keys = undirected_edge_keys(*edge_vertex_pairs(mesh).T)
         self.edge_order = numpy.argsort(edge_keys)
         self.sorted_edge_keys = edge_keys[self.edge_order]
 
+
+class RegionEditor:
+    def __init__(self, obj, segments, partners, *, geometry=None):
+        mesh = obj.data
+        self.obj = obj
+        if geometry is None:
+            geometry = RegionGeometry(mesh, mesh_arrays(mesh))
+        self.arrays = geometry.arrays
+        self.positions, corners, totals = self.arrays
+        self.face_corners = geometry.faces
+        self.vertex_partners = numpy.full(len(self.positions), -1, dtype=numpy.int64)
+        self.vertex_partners[list(partners)] = list(partners.values())
+        self.face_partners = (
+            face_partners(corners, totals, self.vertex_partners)
+            if partners
+            else numpy.full(len(totals), -1, dtype=numpy.int64)
+        )
+        self.face_pairs = geometry.face_pairs
+        self.loop_edges = set()
+        if segments.hand_edited:
+            self.loop_edges = set(map(tuple, stored_loop_edges(mesh).tolist()))
+        self.edge_order = geometry.edge_order
+        self.sorted_edge_keys = geometry.sorted_edge_keys
+
         matrix = numpy.array(obj.matrix_world)
         self.rotation_scale, self.offset = matrix[:3, :3], matrix[:3, 3]
         self.hidden_regions = set()
-        self.loop_regions = {}
+        self._part_loops = None
         self.drawn_loops = {}
         self.drawn_loop_batches = {}
         self._set_fine(nested_fine_labels(segments.labels, segments.fine_labels))
-        unlabeled_corners = numpy.bincount(
-            corners[self.fine[face_of_corner] == 0], minlength=len(self.positions)
-        )
-        self.labeled_interior = (
-            (unlabeled_corners == 0) & ~self.edge_loops.boundary
-        ).tolist()
         if segments.hand_edited:
             self.on = on_pairs_with_edges(self.borders, segments.border_edges)
         else:
@@ -146,12 +134,6 @@ class RegionEditor:
         # gpu batches are made inside the draw handler, where the gpu context is
         self.border_batches = {}
 
-    def _forget_regions(self, regions):
-        regions = set(regions)
-        for cache in (self.loop_regions, self.drawn_loops, self.drawn_loop_batches):
-            for part_regions in [key for key in cache if regions.intersection(key)]:
-                del cache[part_regions]
-
     def _join_parts(self):
         self.joined, self.part_count = joined_labels(self.fine, self.borders, self.on)
         part_of_region = numpy.zeros(int(self.fine.max()) + 1, dtype=numpy.int64)
@@ -167,10 +149,14 @@ class RegionEditor:
             if first != second:
                 self.parts_of_part[first].add(second)
                 self.parts_of_part[second].add(first)
-        current = set(self.regions_of_part)
-        for cache in (self.loop_regions, self.drawn_loops, self.drawn_loop_batches):
-            for part_regions in [key for key in cache if key not in current]:
-                del cache[part_regions]
+        self.loop_inputs = LoopInputs(
+            self.arrays, self.face_pairs, self.fine, self.joined, self.regions_of_part
+        )
+        if self._part_loops is not None:
+            reusable = self._part_loops.update_parts(self.loop_inputs)
+            for part in self.drawn_loops.keys() - reusable:
+                del self.drawn_loops[part]
+                self.drawn_loop_batches.pop(part, None)
         # mirrored candidates go stale when a toggle changes the mirror's part
         self.loop_candidates = {}
         self.loop_batches = {}
@@ -187,9 +173,8 @@ class RegionEditor:
         return RegionState(self.fine, frozenset(self.on), frozenset(self.loop_edges))
 
     def restore(self, state):
-        for cache in (self.loop_regions, self.drawn_loops, self.drawn_loop_batches):
-            cache.clear()
-        self._set_fine(state.fine)
+        if self.fine is not state.fine:
+            self._set_fine(state.fine)
         self.on = set(state.on)
         self.loop_edges = set(state.loop_edges)
         self._changed()
@@ -244,7 +229,10 @@ class RegionEditor:
         if hit is not None and self.edits_face(hit.face):
             face, point = hit.face, hit.point
             self.hovered_part = self.regions_of_part[self.joined[face]]
-            drawn = self._drawn_loops(self.hovered_part)
+            if self.hovered_part not in self.drawn_loops:
+                loops = self.part_loops.through(self.hovered_part)
+                self.drawn_loops[self.hovered_part] = self._drawn_loops(loops)
+            drawn = self.drawn_loops[self.hovered_part]
             pair, closest = self.border_near(face, point)
             if drawn is not None:
                 nearest = self._nearest_drawn_loop(drawn, point)
@@ -283,42 +271,29 @@ class RegionEditor:
             or self.hovered_part != part_before
         )
 
-    def _drawn_loops(self, part_regions):
-        if part_regions in self.drawn_loops:
-            return self.drawn_loops[part_regions]
-        loops = self._drawn_loops_through(part_regions)
-        drawn = None
-        if loops:
-            edges = numpy.concatenate(
-                [numpy.stack([loop, numpy.roll(loop, -1)], axis=1) for loop in loops]
-            )
-            loop_of_edge = numpy.repeat(
-                numpy.arange(len(loops)), [len(loop) for loop in loops]
-            )
-            border_edges = numpy.concatenate(
-                [numpy.empty((0, 2), dtype=numpy.int64), *self.borders.values()]
-            )
-            edge_keys = undirected_edge_keys(*edges.astype(numpy.int64).T)
-            on_border = numpy.isin(edge_keys, undirected_edge_keys(*border_edges.T))
-            # drawn loops along eye socket borders cover the border line
-            shape = self._line_shape(
-                edges[~on_border], OFF_BORDER_COLOR, LOOP_LINE_WIDTH
-            )
-            drawn = DrawnLoops(edges, loop_of_edge, loops, shape)
-        self.drawn_loops[part_regions] = drawn
-        return drawn
+    @property
+    def part_loops(self):
+        if self._part_loops is None:
+            self._part_loops = PartLoops(self.loop_inputs)
+        return self._part_loops
 
-    def _drawn_loops_through(self, part_regions):
-        part_region = self._loop_region(part_regions)
-        if not part_region.mostly_quads:
-            return drawn_loops(self.edge_loops, part_region)
-        return [
-            loop
-            for loop in self.edge_loops.quad_loops(part_region, self.labeled_interior)
-            if mostly_inside(part_region, loop)
-            and far_side_spans(self._loop_region(self._regions_around(loop)), loop)
-            is not None
-        ]
+    def _drawn_loops(self, loops):
+        if not loops:
+            return None
+        edges = numpy.concatenate(
+            [numpy.stack([loop, numpy.roll(loop, -1)], axis=1) for loop in loops]
+        )
+        loop_of_edge = numpy.repeat(
+            numpy.arange(len(loops)), [len(loop) for loop in loops]
+        )
+        border_edges = numpy.concatenate(
+            [numpy.empty((0, 2), dtype=numpy.int64), *self.borders.values()]
+        )
+        edge_keys = undirected_edge_keys(*edges.astype(numpy.int64).T)
+        on_border = numpy.isin(edge_keys, undirected_edge_keys(*border_edges.T))
+        # drawn loops along eye socket borders cover the border line
+        shape = self._line_shape(edges[~on_border], OFF_BORDER_COLOR, LOOP_LINE_WIDTH)
+        return DrawnLoops(edges, loop_of_edge, loops, shape)
 
     def _nearest_drawn_loop(self, drawn, point):
         on_loops = closest_points_on_segments(
@@ -339,19 +314,14 @@ class RegionEditor:
             return None
         return mirrored
 
-    def _loop_region(self, part_regions):
-        if part_regions not in self.loop_regions:
-            self.loop_regions[part_regions] = LoopRegion(
-                self.edge_loops, numpy.isin(self.fine, part_regions), self.face_pairs
-            )
-        return self.loop_regions[part_regions]
-
     def _loops_through(self, part_regions, tail, head):
-        part_region = self._loop_region(part_regions)
-        quad_loop = self.edge_loops.quad_loop(self.labeled_interior, tail, head)
+        part_region = self.part_loops.region(part_regions)
+        quad_loop = self.part_loops.edge_loops.quad_loop(
+            self.part_loops.labeled_interior, tail, head
+        )
         if quad_loop is not None and mostly_inside(part_region, quad_loop):
             return self._loop_and_mirror(quad_loop)
-        loop = self.edge_loops.find_loop(part_region, tail, head)
+        loop = self.part_loops.edge_loops.find_loop(part_region, tail, head)
         if loop is None:
             return NO_LOOPS
         return self._loop_and_mirror(loop)
@@ -377,13 +347,8 @@ class RegionEditor:
             return None
         return mirrored.tolist()
 
-    def _regions_around(self, loop):
-        faces = numpy.concatenate([self.faces_of_vertex[vertex] for vertex in loop])
-        parts = numpy.unique(self.joined[faces]).tolist()
-        return tuple(sorted(sum((self.regions_of_part[part] for part in parts), ())))
-
     def _loop_candidate(self, loop):
-        loop_region = self._loop_region(self._regions_around(loop))
+        loop_region = self.part_loops.around(loop)
         if not all(loop_region.interior[vertex] for vertex in loop):
             return None
         side = loop_side(loop_region, loop)
@@ -410,7 +375,6 @@ class RegionEditor:
         relabeled = far_side & numpy.isin(fine, split_regions)
         fine[relabeled] = new_labels[numpy.searchsorted(split_regions, fine[relabeled])]
         self.loop_edges.update(map(tuple, candidate.edges.tolist()))
-        self._forget_regions([*split_regions.tolist(), *new_labels.tolist()])
         self._set_fine(fine)
         self.on = on_pairs_with_edges(self.borders, on_edges)
         self._join_parts()
@@ -496,7 +460,6 @@ class RegionEditor:
         for low, high in pairs:
             self.loop_edges -= set(map(tuple, self.borders[(low, high)].tolist()))
             fine = numpy.where(fine == high, low, fine)
-        self._forget_regions(region for pair in pairs for region in pair)
         self._set_fine(fine)
         self.on = on_pairs_with_edges(self.borders, on_edges)
 
