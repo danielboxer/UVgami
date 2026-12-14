@@ -14,6 +14,7 @@ from .paths import get_dir_path
 UVGAMI_TOOLS_VERSION = "0.14.0"
 
 TOOLS_NAME = "uvgami-tools"
+SUPPORTS_REGION_PREVIEW = True
 
 
 def tools_path():

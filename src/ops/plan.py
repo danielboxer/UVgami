@@ -9,6 +9,7 @@ from ..engines import active_engine
 from ..engines.optcuts import SURFACE_MODE_LABELS, SURFACE_MODES
 from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..no_bpy import SURFACE_MODE_CODES, EngineError
+from ..no_bpy.engine_run import INTEGER, new_run_folder
 from ..no_bpy.mesh import (
     face_starts,
     faces_from_arrays,
@@ -16,8 +17,8 @@ from ..no_bpy.mesh import (
     transform_positions,
 )
 from ..no_bpy.preseed import SegmentRegions, classify_job
-from ..no_bpy.segmentation import fully_marked
-from ..no_bpy.worker import WorkerError, cached_worker
+from ..no_bpy.segmentation import fully_marked, pair_borders
+from ..no_bpy.worker import WorkerError, cached_worker, remove_folder
 from ..part_overrides import (
     KEEP_ATTRIBUTE,
     OVERRIDE_ATTRIBUTES,
@@ -50,7 +51,7 @@ from ..utils.mesh import (
 )
 from ..utils.paths import get_extension_dir_path
 from ..utils.ui import count_label, draw_status_hints, tag_redraw
-from ..utils.uvgami_tools import tools_command
+from ..utils.uvgami_tools import SUPPORTS_REGION_PREVIEW, tools_command
 from .plan_drawing import (
     FILL_NUDGE,
     HudButton,
@@ -122,6 +123,9 @@ class PlanRun:
         self.proxy_classify = None
         self.symmetry = None
         self.loop_worker = None
+        self.preview_path = None
+        self.preview_shapes = None
+        self.preview_batches = None
         self.triangles = None
         self.arrays = mesh_arrays(mesh)
         self.symmetry_check = start_unwrap_symmetry(
@@ -129,6 +133,11 @@ class PlanRun:
         )
         try:
             prepare_regions = interactive and engine.splits_regions(props)
+            self.region_progress = 0.0 if prepare_regions else None
+            if prepare_regions and SUPPORTS_REGION_PREVIEW and not props.material_seams:
+                self.preview_path = (
+                    new_run_folder(get_extension_dir_path() / "segment") / "preview.bin"
+                )
             self.worker = self._start_worker(mesh, applied_matrix(obj))
             if prepare_regions:
                 self.loop_worker = start_loop_preparation(self.arrays)
@@ -164,7 +173,26 @@ class PlanRun:
         if self.symmetry_check is not None and self.symmetry_check.done():
             self.symmetry = self.symmetry_check.result()
             self.symmetry_check = None
-        return all(task.done() for task in self.tasks())
+        if all(task.done() for task in self.tasks()):
+            return True
+        if self.preview_path is None or self.preview_shapes is not None:
+            return False
+        if self.triangles is None:
+            self.triangles = PlanTriangles(self.obj, self.arrays)
+        if self.symmetry_check is not None or self.symmetry is not None:
+            return False
+        if not self.preview_path.is_file():
+            return False
+        labels = numpy.fromfile(self.preview_path, dtype=INTEGER)
+        touching = {}
+        for first, second in pair_borders(self.geometry.face_pairs, labels):
+            touching.setdefault(first, set()).add(second)
+            touching.setdefault(second, set()).add(first)
+        self.preview_shapes = [
+            self.triangles.fill(faces, color)
+            for faces, color in region_fills(labels, touching)
+        ]
+        return False
 
     def result(self):
         segments = self._segments(self.symmetry)
@@ -192,6 +220,8 @@ class PlanRun:
             task.close()
         if self.loop_worker is not None:
             self.loop_worker.close()
+        if self.preview_path is not None:
+            remove_folder(self.preview_path.parent)
 
     def _start_worker(self, mesh, matrix):
         unset_mode = self.engine.unset_surface_mode(self.props)
@@ -203,6 +233,7 @@ class PlanRun:
                 unset_mode,
                 fine_cut=True,
                 material_seams=self.props.material_seams,
+                preview_path=self.preview_path,
             )
         if not self.engine.supports_hard_surface:
             return None
@@ -707,6 +738,12 @@ _hud_handler = None
 def _draw():
     if _session is not None:
         draw_batches(_session.draw_items())
+    elif _run is not None and _mode == "REGIONS" and _run.preview_shapes:
+        if _run.preview_batches is None:
+            _run.preview_batches = [
+                (shape, shape_batch(shape)) for shape in _run.preview_shapes
+            ]
+        draw_batches(_run.preview_batches)
 
 
 def _plan_modes():
@@ -756,12 +793,15 @@ def _hud_lines():
     if _session is not None:
         return _session.lines
     if _run.engine.splits_regions(_run.props):
-        return ["Loading regions"]
+        if _mode == "REGIONS" and _run.preview_shapes:
+            return ["Preparing region editing", ""]
+        return ["Loading regions", ""]
     return ["Loading"]
 
 
 def _draw_hud():
-    draw_hud(bpy.context, HUD_TITLE, _hud_lines(), _hud_buttons(), _mode)
+    progress = _run.region_progress if _run is not None else None
+    draw_hud(bpy.context, HUD_TITLE, _hud_lines(), _hud_buttons(), _mode, progress)
 
 
 def _close_plan():
@@ -984,6 +1024,9 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                     tag_redraw()
                 return True
             if not _run.done():
+                if _run.region_progress is not None:
+                    _run.region_progress = _run.worker.progress
+                    tag_redraw(("WINDOW",))
                 return True
             run, _run = _run, None
             try:

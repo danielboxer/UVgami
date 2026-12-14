@@ -111,6 +111,7 @@ def segment_work(
     *,
     fine_cut,
     material_seams,
+    preview_path=None,
 ):
     inputs = (
         segment_command,
@@ -137,6 +138,7 @@ def segment_work(
             kept,
             fine_cut=fine_cut,
             material_indices=materials,
+            preview_path=preview_path,
         ),
         from_cache=from_cache,
     )

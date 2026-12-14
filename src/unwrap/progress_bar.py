@@ -17,11 +17,11 @@ def _get_shader():
 class ProgressBar:
     def __init__(self):
         self._batch = [None, None, None]
-        self._handle = [None, None, None]
+        self._handle = None
         self._space = None
         self.is_active = False
 
-    def _draw(self, index):
+    def draw(self):
         space = bpy.context.space_data
         # IMAGE_EDITOR is also the space type of the image viewer and the paint modes
         if space.type == "IMAGE_EDITOR" and space.mode != "UV":
@@ -33,8 +33,9 @@ class ProgressBar:
             (0.6, 1.0, 0.6, 1),
             (1.0, 0.0, 0.0, 1),
         ]
-        shader.uniform_float("color", segment_colours[index])
-        self._batch[index].draw(shader)
+        for batch, color in zip(self._batch, segment_colours, strict=True):
+            shader.uniform_float("color", color)
+            batch.draw(shader)
 
     def start(self, *, uv_editor):
         # registering again leaks the old draw handlers
@@ -43,16 +44,12 @@ class ProgressBar:
         self.is_active = True
         self._space = bpy.types.SpaceImageEditor if uv_editor else bpy.types.SpaceView3D
         self.update(IDLE_PROGRESS)
-        for index in range(3):
-            self._handle[index] = self._space.draw_handler_add(
-                self._draw, (index,), "WINDOW", "POST_PIXEL"
-            )
+        self._handle = self._space.draw_handler_add(
+            self.draw, (), "WINDOW", "POST_PIXEL"
+        )
 
-    def update(self, percentages):
-        left = 25
-        bottom = 25
-        top = bottom + 5
-        width = 150
+    def update(self, percentages, *, left=25, bottom=25, width=150, height=5):
+        top = bottom + height
         start = left
         for index in range(3):
             end = (width * percentages[index]) + start
@@ -67,8 +64,7 @@ class ProgressBar:
     def remove(self):
         if self.is_active:
             self.is_active = False
-            for index in range(3):
-                self._space.draw_handler_remove(self._handle[index], "WINDOW")
+            self._space.draw_handler_remove(self._handle, "WINDOW")
 
 
 progress_bar = ProgressBar()

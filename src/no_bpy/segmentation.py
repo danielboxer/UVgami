@@ -271,6 +271,7 @@ def segment_job(
     *,
     fine_cut,
     material_indices=None,
+    preview_path=None,
     cancelled=None,
     progress=None,
 ):
@@ -287,6 +288,8 @@ def segment_job(
     #     labels[segmented] = stored_labels[segmented]
     output_path = folder / OUTPUT_NAME
     fine_flags = ["--fine"] if fine_cut else []
+    if preview_path is not None:
+        fine_flags.extend(["--preview", preview_path])
     run = start_run(
         folder,
         [*command.args, "segment", input_path, output_path, *fine_flags],

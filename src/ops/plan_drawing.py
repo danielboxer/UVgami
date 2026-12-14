@@ -9,7 +9,10 @@ from gpu_extras.batch import batch_for_shader
 from gpu_extras.presets import draw_texture_2d
 from mathutils import Matrix, Vector
 
+from ..unwrap.progress_bar import ProgressBar
 from ..utils.custom_icons import custom_icon
+
+region_progress_bar = ProgressBar()
 
 AXIS_COLORS = {
     "X": (1.0, 0.23, 0.33),
@@ -188,7 +191,7 @@ def hud_layout(context, region, title, lines, buttons):
         max(
             HUD_MIN_WIDTH_UNITS * unit,
             title_width + 2 * padding,
-            4 * padding + max(blf.dimensions(FONT, line)[0] for line in lines),
+            *(4 * padding + blf.dimensions(FONT, line)[0] for line in lines),
             button_width + 2 * padding,
         )
     )
@@ -283,7 +286,7 @@ def _icon_texture(name):
 DIMMED_TEXT_ALPHA = 0.5
 
 
-def draw_hud(context, title, lines, buttons, active_mode):
+def draw_hud(context, title, lines, buttons, active_mode, progress):
     layout = hud_layout(context, context.region, title, lines, buttons)
     preferences = context.preferences
     theme = preferences.themes[0].user_interface
@@ -333,13 +336,27 @@ def draw_hud(context, title, lines, buttons, active_mode):
                 color,
             )
 
-    draw_box(layout.box_bottom, layout.box_top)
+    if lines:
+        draw_box(layout.box_bottom, layout.box_top)
     dimmed_color = (*theme.panel_text, DIMMED_TEXT_ALPHA)
     for index, line in enumerate(lines):
         line_bottom = layout.lines_top - (index + 1) * unit
         _draw_text(
             buttons_left + padding, line_bottom + text_offset, line, dimmed_color
         )
+
+    if progress is not None:
+        start = buttons_left + padding
+        width = buttons_right - padding - start
+        middle = layout.box_bottom + box_padding + unit / 2
+        region_progress_bar.update(
+            (progress, 0, 1 - progress),
+            left=start,
+            bottom=middle - unit / 8,
+            width=width,
+            height=unit / 4,
+        )
+        region_progress_bar.draw()
 
     draw_box(layout.buttons_bottom - box_padding, layout.buttons_top + box_padding)
     list_item = theme.wcol_list_item
