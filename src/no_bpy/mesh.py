@@ -21,6 +21,8 @@ def split_per_face(values, totals):
 
 def faces_from_arrays(values, totals):
     # faces cross to a worker as flat arrays, which pickle far faster than per-face lists
+    if len(totals) and totals[0] > 0 and (totals == totals[0]).all():
+        return values.reshape(len(totals), totals[0], *values.shape[1:]).tolist()
     return split_per_face(values.tolist(), totals.tolist())
 
 
@@ -94,24 +96,12 @@ def lowest_index_part_labels(count, edges):
     a = edges[:, 0]
     b = edges[:, 1]
     while a.size:
-        # minimum.at is far slower than sorting for the reduceat
-        targets = numpy.concatenate([a, b])
-        sources = numpy.concatenate([b, a])
-        order = numpy.argsort(targets, kind="stable")
-        targets = targets[order]
-        sources = sources[order]
-        starts = numpy.flatnonzero(numpy.diff(targets, prepend=-1))
-        grouped = targets[starts]
-        low = label.copy()
-        low[grouped] = numpy.minimum(
-            low[grouped], numpy.minimum.reduceat(label[sources], starts)
-        )
+        numpy.minimum.at(label, numpy.maximum(a, b), numpy.minimum(a, b))
         while True:
-            jumped = low[low]
-            if numpy.array_equal(jumped, low):
+            jumped = label[label]
+            if numpy.array_equal(jumped, label):
                 break
-            low = jumped
-        label = low
+            label = jumped
         a = label[a]
         b = label[b]
         keep = a != b

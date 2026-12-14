@@ -116,11 +116,15 @@ def packed_mesh_arrays(mesh):
     ]
 
 
+def write_packed(path, arrays):
+    with path.open("wb") as file:
+        for array in arrays:
+            file.write(numpy.ascontiguousarray(array))
+
+
 def start_packed(command, workdir, subcommand, arrays, read):
     folder = new_run_folder(workdir)
-    with (folder / PACKED_INPUT_NAME).open("wb") as file:
-        for array in arrays:
-            file.write(array.tobytes())
+    write_packed(folder / PACKED_INPUT_NAME, arrays)
     paths = [folder / PACKED_INPUT_NAME, folder / PACKED_OUTPUT_NAME]
     return start_run(
         folder,

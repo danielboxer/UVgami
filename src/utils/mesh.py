@@ -36,9 +36,9 @@ def mesh_arrays(mesh):
 
 
 def edge_vertex_pairs(mesh):
-    pairs = numpy.empty(len(mesh.edges) * 2, dtype=numpy.int64)
+    pairs = numpy.empty(len(mesh.edges) * 2, dtype=numpy.int32)
     mesh.edges.foreach_get("vertices", pairs)
-    return pairs.reshape(-1, 2)
+    return pairs.reshape(-1, 2).astype(numpy.int64)
 
 
 def vertex_positions(mesh):
@@ -59,6 +59,15 @@ def lifted_triangles(mesh, positions, lift):
     offsets = normals.reshape(-1, 3)[triangle_faces] * lift
     corners = positions[triangles.reshape(-1, 3)] + offsets[:, None, :]
     return corners, triangle_faces
+
+
+def triangle_loops_and_faces(mesh):
+    count = len(mesh.loop_triangles)
+    loops = numpy.empty(count * 3, dtype=numpy.int32)
+    mesh.loop_triangles.foreach_get("loops", loops)
+    faces = numpy.empty(count, dtype=numpy.int32)
+    mesh.loop_triangle_polygons.foreach_get("value", faces)
+    return loops.reshape(-1, 3), faces
 
 
 def loop_starts(mesh):
@@ -117,9 +126,9 @@ def activate_uv_layer(mesh):
 
 
 def loop_uvs(mesh):
-    flat = numpy.empty(len(mesh.loops) * 2)
+    flat = numpy.empty(len(mesh.loops) * 2, dtype=numpy.float32)
     mesh.uv_layers.active.data.foreach_get("uv", flat)
-    return flat.reshape(-1, 2)
+    return flat.reshape(-1, 2).astype(numpy.float64)
 
 
 def set_loop_uvs(mesh, coords):

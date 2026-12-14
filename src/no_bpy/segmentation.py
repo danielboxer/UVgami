@@ -123,12 +123,14 @@ def edge_face_pairs(corners, totals):
     face_of_corner = numpy.repeat(numpy.arange(len(totals)), totals)
     keys = undirected_edge_keys(corners, corners[next_corners_in_face(totals)])
     order = numpy.argsort(keys, kind="stable")
-    shared = keys[order][:-1] == keys[order][1:]
-    first = face_of_corner[order[:-1][shared]]
-    second = face_of_corner[order[1:][shared]]
+    keys = keys[order]
+    face_of_corner = face_of_corner[order]
+    shared = keys[:-1] == keys[1:]
+    first = face_of_corner[:-1][shared]
+    second = face_of_corner[1:][shared]
     distinct = first != second
     first, second = first[distinct], second[distinct]
-    edge_keys = keys[order[:-1][shared][distinct]]
+    edge_keys = keys[:-1][shared][distinct]
     edges = numpy.stack([edge_keys >> 32, edge_keys & 0xFFFFFFFF], axis=1)
     return EdgeFacePairs(first, second, edges)
 
@@ -157,9 +159,8 @@ def pair_edges(borders, pairs):
 
 
 def pairs_between_regions(borders, labels, fine_labels):
-    region_of_fine = {}
-    for fine, region in zip(fine_labels.tolist(), labels.tolist()):
-        region_of_fine.setdefault(fine, region)
+    region_of_fine = numpy.empty(int(fine_labels.max()) + 1, dtype=numpy.int64)
+    region_of_fine[fine_labels] = labels
     return {
         pair for pair in borders if region_of_fine[pair[0]] != region_of_fine[pair[1]]
     }

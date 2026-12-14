@@ -27,6 +27,7 @@ from ..utils.mesh import (
     new_bmesh,
     set_bmesh,
     set_loop_uvs,
+    triangle_loops_and_faces,
     world_positions,
 )
 from .logger import logger
@@ -99,13 +100,8 @@ def _carries_seam(edge, uv_layer):
 
 
 def folded_polygons(mesh):
-    triangle_count = len(mesh.loop_triangles)
-    loops = numpy.empty(triangle_count * 3, dtype=numpy.int64)
-    mesh.loop_triangles.foreach_get("loops", loops)
-    polygons = numpy.empty(triangle_count, dtype=numpy.int64)
-    mesh.loop_triangle_polygons.foreach_get("value", polygons)
-
-    corners = loop_uvs(mesh)[loops.reshape(-1, 3)]
+    loops, polygons = triangle_loops_and_faces(mesh)
+    corners = loop_uvs(mesh)[loops]
     first = corners[:, 1] - corners[:, 0]
     second = corners[:, 2] - corners[:, 0]
     areas = first[:, 0] * second[:, 1] - first[:, 1] * second[:, 0]
