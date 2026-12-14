@@ -9,7 +9,12 @@ from ..engines import active_engine
 from ..engines.optcuts import SURFACE_MODE_LABELS, SURFACE_MODES
 from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..no_bpy import SURFACE_MODE_CODES, EngineError
-from ..no_bpy.mesh import MeshArrays, face_starts, lowest_index_part_labels
+from ..no_bpy.mesh import (
+    face_starts,
+    faces_from_arrays,
+    lowest_index_part_labels,
+    transform_positions,
+)
 from ..no_bpy.preseed import SegmentRegions, classify_job
 from ..no_bpy.segmentation import fully_marked
 from ..no_bpy.worker import WorkerError, cached_worker
@@ -38,14 +43,10 @@ from ..utils.custom_icons import icon_keywords
 from ..utils.mesh import (
     applied_matrix,
     check_exists,
-    face_vertices,
-    lifted_triangles,
     loop_uvs,
-    loop_vertices_and_face_sizes,
     mesh_arrays,
+    triangle_loops_and_faces,
     validate_obj,
-    vertex_position_array,
-    world_positions,
 )
 from ..utils.paths import get_extension_dir_path
 from ..utils.ui import count_label, draw_status_hints, tag_redraw
@@ -62,7 +63,7 @@ from .plan_drawing import (
     plane_shapes,
     shape_batch,
 )
-from .segmentation import RegionEditor
+from .segmentation import RegionEditor, RegionGeometry, start_loop_preparation
 
 # no yellow, which means selected, and no red, which means No Seams
 REGION_COLORS = (
@@ -80,7 +81,10 @@ NO_SEAMS_COLOR = (1.0, 0.0, 0.0, 0.65)
 ORGANIC = SURFACE_MODE_CODES["ORGANIC"]
 HARD = SURFACE_MODE_CODES["HARD"]
 
-PlanResult = namedtuple("PlanResult", "symmetry segments global_modes proxy_modes")
+PlanResult = namedtuple(
+    "PlanResult",
+    "symmetry segments global_modes proxy_modes arrays geometry part_counts bvh triangles",
+)
 
 
 def plan_run_inputs(obj, engine, props):
@@ -96,8 +100,19 @@ def plan_run_inputs(obj, engine, props):
     )
 
 
+class PlanTriangles:
+    def __init__(self, obj, arrays):
+        self.loops, self.faces = triangle_loops_and_faces(obj.data)
+        world = transform_positions(arrays.positions, numpy.array(obj.matrix_world))
+        self.corners = world[arrays.corners[self.loops]]
+
+    def fill(self, faces, color):
+        corners = self.corners[faces[self.faces]].reshape(-1, 3)
+        return Shape("TRIS", corners, None, color, FILL_NUDGE, None)
+
+
 class PlanRun:
-    def __init__(self, obj, engine, props):
+    def __init__(self, obj, engine, props, *, interactive=False):
         mesh = obj.data
         self.obj = obj
         self.engine = engine
@@ -106,16 +121,23 @@ class PlanRun:
         self.global_classify = None
         self.proxy_classify = None
         self.symmetry = None
-        self.local_positions = vertex_position_array(mesh)
-        self.corners, self.totals = loop_vertices_and_face_sizes(mesh)
+        self.loop_worker = None
+        self.triangles = None
+        self.arrays = mesh_arrays(mesh)
         self.symmetry_check = start_unwrap_symmetry(
             engine, props, mesh, painted=paints_seams(obj, engine)
         )
         try:
+            prepare_regions = interactive and engine.splits_regions(props)
             self.worker = self._start_worker(mesh, applied_matrix(obj))
+            if prepare_regions:
+                self.loop_worker = start_loop_preparation(self.arrays)
             self.global_classify = self._start_global_classify(mesh)
+            self.part_counts = part_triangles(mesh)
             self.proxy_classify = self._start_proxy_classify(mesh)
-        except EngineError:
+            self.geometry = None
+            self.bvh = None
+        except (EngineError, OSError):
             self.close()
             raise
 
@@ -129,6 +151,16 @@ class PlanRun:
         return [task for task in tasks if task is not None]
 
     def done(self):
+        if self.geometry is None and self.engine.splits_regions(self.props):
+            self.geometry = RegionGeometry(self.obj.data, self.arrays)
+            return False
+        if self.bvh is None:
+            faces = (
+                self.geometry.faces
+                if self.geometry is not None
+                else faces_from_arrays(self.arrays.corners, self.arrays.totals)
+            )
+            self.bvh = BVHTree.FromPolygons(self.arrays.positions.tolist(), faces)
         if self.symmetry_check is not None and self.symmetry_check.done():
             self.symmetry = self.symmetry_check.result()
             self.symmetry_check = None
@@ -140,19 +172,33 @@ class PlanRun:
         if self.proxy_classify is not None:
             proxy_modes = self.proxy_classify.result()
         return PlanResult(
-            self.symmetry, segments, self._global_modes(segments), proxy_modes
+            self.symmetry,
+            segments,
+            self._global_modes(segments),
+            proxy_modes,
+            self.arrays,
+            self.geometry,
+            self.part_counts,
+            self.bvh,
+            self.triangles,
         )
+
+    def start_loop_worker(self, editor):
+        editor.start_loop_worker(prepared=self.loop_worker)
+        self.loop_worker = None
 
     def close(self):
         for task in self.tasks():
             task.close()
+        if self.loop_worker is not None:
+            self.loop_worker.close()
 
     def _start_worker(self, mesh, matrix):
         unset_mode = self.engine.unset_surface_mode(self.props)
         if self.engine.splits_regions(self.props):
             return segment_work(
                 mesh,
-                world_positions(mesh, matrix),
+                transform_positions(self.arrays.positions, matrix),
                 tools_command(),
                 unset_mode,
                 fine_cut=True,
@@ -164,7 +210,7 @@ class PlanRun:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            mesh_arrays(mesh),
+            self.arrays,
             surface_modes(mesh, unset_mode),
         )
 
@@ -177,7 +223,7 @@ class PlanRun:
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            mesh_arrays(mesh),
+            self.arrays,
             numpy.full(
                 len(mesh.polygons), SURFACE_MODE_CODES["AUTO"], dtype=numpy.int64
             ),
@@ -186,14 +232,14 @@ class PlanRun:
     def _start_proxy_classify(self, mesh):
         if not self.engine.classifies_for_proxy_alone(self.props):
             return None
-        largest_part = int(part_triangles(mesh).triangle_counts.max())
+        largest_part = int(self.part_counts.triangle_counts.max())
         if largest_part <= proxy_trigger_faces(self.props):
             return None
         return cached_worker(
             classify_job,
             tools_command(),
             get_extension_dir_path() / "segment",
-            mesh_arrays(mesh),
+            self.arrays,
             surface_modes(mesh, self.engine.proxy_surface_mode(self.props)),
         )
 
@@ -203,7 +249,7 @@ class PlanRun:
         result = self.worker.result()
         if self.engine.splits_regions(self.props):
             _, segments = mirror_segmentation(
-                MeshArrays(self.local_positions, self.corners, self.totals),
+                self.arrays,
                 result,
                 symmetry,
             )
@@ -215,7 +261,9 @@ class PlanRun:
         unset_mode = self.engine.unset_surface_mode(self.props)
         if unset_mode != "AUTO":
             return numpy.full(
-                len(self.totals), SURFACE_MODE_CODES[unset_mode], dtype=numpy.int64
+                len(self.arrays.totals),
+                SURFACE_MODE_CODES[unset_mode],
+                dtype=numpy.int64,
             )
         if self.global_classify is not None:
             return self.global_classify.result()
@@ -272,23 +320,15 @@ class PlanSession:
         self.symmetry = result.symmetry
         self.global_modes = result.global_modes
         self.proxy_modes = result.proxy_modes
-        positions = vertex_position_array(mesh)
-        self.bvh = BVHTree.FromPolygons(positions.tolist(), face_vertices(mesh))
-        part_counts = part_triangles(mesh)
-        corners, totals = loop_vertices_and_face_sizes(mesh)
+        positions, corners, totals = result.arrays
+        part_counts = result.part_counts
         self.triangles_per_face = totals - 2
         face_labels = part_counts.vertex_labels[corners[face_starts(totals)]]
         self.face_loose_part = numpy.searchsorted(part_counts.part_labels, face_labels)
-        matrix = numpy.array(obj.matrix_world)
-        triangle_corners, self.triangle_faces = lifted_triangles(mesh, positions, 0.0)
-        self.triangle_corners = triangle_corners @ matrix[:3, :3].T + matrix[:3, 3]
+        self.triangles = result.triangles or PlanTriangles(obj, result.arrays)
         self.triangle_uvs = None
         if mesh.uv_layers.active is not None:
-            triangle_loops = numpy.empty(
-                len(mesh.loop_triangles) * 3, dtype=numpy.int64
-            )
-            mesh.loop_triangles.foreach_get("loops", triangle_loops)
-            self.triangle_uvs = loop_uvs(mesh)[triangle_loops].reshape(-1, 3, 2)
+            self.triangle_uvs = loop_uvs(mesh)[self.triangles.loops]
         self.plane_shapes = []
         if self.symmetry is not None:
             self.plane_shapes = plane_shapes(self.symmetry, positions, obj.matrix_world)
@@ -302,7 +342,10 @@ class PlanSession:
                 partners = mesh_mirror_partners(
                     mesh, self.symmetry.center, self.symmetry.axis
                 )
-            self.regions = RegionEditor(obj, segments, partners)
+            self.regions = RegionEditor(
+                obj, segments, partners, geometry=result.geometry
+            )
+        self.bvh = result.bvh
 
         self.marks = no_seams_marks(mesh)
         self.hovered_region_face = None
@@ -314,10 +357,6 @@ class PlanSession:
         self.done = []
         self.undone = []
         self._modes_changed()
-
-    def _fill(self, faces, color):
-        corners = self.triangle_corners[faces[self.triangle_faces]].reshape(-1, 3)
-        return Shape("TRIS", corners, None, color, FILL_NUDGE, None)
 
     def _modes_changed(self):
         self.kept = self.overrides[KEEP_ATTRIBUTE] != 0
@@ -360,16 +399,16 @@ class PlanSession:
         else:
             fills = region_fills(labels, touching)
         self.fill_shapes = [
-            self._fill(faces, color) for faces, color in fills if faces.any()
+            self.triangles.fill(faces, color) for faces, color in fills if faces.any()
         ]
         if self.no_seams.any() and self.plan_mode != "PARTS":
-            self.fill_shapes.append(self._fill(self.no_seams, NO_SEAMS_COLOR))
-        kept_triangles = self.kept[self.triangle_faces]
+            self.fill_shapes.append(self.triangles.fill(self.no_seams, NO_SEAMS_COLOR))
+        kept_triangles = self.kept[self.triangles.faces]
         if self.triangle_uvs is not None and kept_triangles.any():
             self.fill_shapes.append(
                 Shape(
                     "TRIS",
-                    self.triangle_corners[kept_triangles].reshape(-1, 3),
+                    self.triangles.corners[kept_triangles].reshape(-1, 3),
                     None,
                     None,
                     FILL_NUDGE,
@@ -626,14 +665,16 @@ class PlanSession:
         part = self.hovered_loose_part
         if part is not None:
             if part not in self.hover_batches:
-                shape = self._fill(self.face_loose_part == part, HOVERED_PART_COLOR)
+                shape = self.triangles.fill(
+                    self.face_loose_part == part, HOVERED_PART_COLOR
+                )
                 self.hover_batches[part] = (shape, shape_batch(shape))
             items.append(self.hover_batches[part])
         region = self.hovered_no_seams_region
         if region is not None:
             if region not in self.region_hover_batches:
                 faces = self.regions.joined == region
-                shape = self._fill(faces, HOVERED_PART_COLOR)
+                shape = self.triangles.fill(faces, HOVERED_PART_COLOR)
                 self.region_hover_batches[region] = (shape, shape_batch(shape))
             items.append(self.region_hover_batches[region])
         if self.regions is not None and self.hover_mode == "REGIONS":
@@ -723,12 +764,21 @@ def _draw_hud():
     draw_hud(bpy.context, HUD_TITLE, _hud_lines(), _hud_buttons(), _mode)
 
 
-def stop_plan():
-    global _run, _session, _draw_handler, _hud_handler
+def _close_plan():
+    global _run, _session
     if _run is not None:
         _run.close()
         _run = None
+    if _session is not None and _session.regions is not None:
+        worker = _session.regions.loop_worker
+        if worker is not None:
+            worker.close()
     _session = None
+
+
+def stop_plan():
+    global _draw_handler, _hud_handler
+    _close_plan()
     if _draw_handler is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_draw_handler, "WINDOW")
         bpy.types.SpaceView3D.draw_handler_remove(_hud_handler, "WINDOW")
@@ -786,7 +836,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         props = context.scene.uvgami
         engine = active_engine(props.engine)
         self.run_inputs = plan_run_inputs(self.obj, engine, props)
-        _run = PlanRun(self.obj, engine, SettingsCopy(props))
+        _run = PlanRun(self.obj, engine, SettingsCopy(props), interactive=True)
         if _mode not in {mode for mode, _, _, _ in _plan_modes()}:
             _mode = "REGIONS"
         if _draw_handler is None:
@@ -800,11 +850,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         tag_redraw()
 
     def _restart_run(self, context):
-        global _run, _session
-        if _run is not None:
-            _run.close()
-            _run = None
-        _session = None
+        _close_plan()
         try:
             self._start_run(context)
         except EngineError as error:
@@ -825,7 +871,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             if _session is not None and _session.props.proxy_mode != props.proxy_mode:
                 _session.set_props(SettingsCopy(props))
                 tag_redraw()
-            if _run is not None and not self._poll_run(context):
+            if not self._poll_run(context, event):
                 return self._end(context, {"CANCELLED"})
             return {"PASS_THROUGH"}
         if event.type in ("ESC", "RET") and event.value == "PRESS":
@@ -923,9 +969,20 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         tag_redraw()
         return {"RUNNING_MODAL"}
 
-    def _poll_run(self, context):
+    def _poll_run(self, context, event):
         global _run, _session
         try:
+            if _session is not None:
+                editor = _session.regions
+                if (
+                    editor is not None
+                    and editor.loop_worker is not None
+                    and editor.loop_worker.done()
+                ):
+                    editor.finish_loop_worker()
+                    self._hover(context, event, ctrl_held=event.ctrl)
+                    tag_redraw()
+                return True
             if not _run.done():
                 return True
             run, _run = _run, None
@@ -933,6 +990,8 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                 _session = PlanSession(
                     self.obj, run.engine, run.props, run.result(), _mode
                 )
+                if _session.regions is not None:
+                    run.start_loop_worker(_session.regions)
             finally:
                 run.close()
         except (EngineError, WorkerError) as error:

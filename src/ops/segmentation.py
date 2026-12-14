@@ -10,6 +10,7 @@ from ..no_bpy.edge_loops import (
     PartLoops,
     loop_side,
     mostly_inside,
+    prepare_part_loops,
 )
 from ..no_bpy.mesh import (
     faces_from_arrays,
@@ -26,11 +27,13 @@ from ..no_bpy.segmentation import (
     pairs_between_regions,
 )
 from ..no_bpy.symmetry import face_partners, region_partners
+from ..no_bpy.worker import WorkerProcess
 from ..segmentation import stored_loop_edges, write_regions
 from ..utils.mesh import (
     edge_vertex_pairs,
     mesh_arrays,
 )
+from ..utils.uvgami_tools import loop_library_path
 from .plan_drawing import (
     LINE_NUDGE,
     LINE_WIDTH,
@@ -71,6 +74,10 @@ class RegionGeometry:
         self.sorted_edge_keys = edge_keys[self.edge_order]
 
 
+def start_loop_preparation(arrays):
+    return WorkerProcess(prepare_part_loops, arrays, library_path=loop_library_path())
+
+
 class RegionEditor:
     def __init__(self, obj, segments, partners, *, geometry=None):
         mesh = obj.data
@@ -97,6 +104,8 @@ class RegionEditor:
         matrix = numpy.array(obj.matrix_world)
         self.rotation_scale, self.offset = matrix[:3, :3], matrix[:3, 3]
         self.hidden_regions = set()
+        self.loop_worker = None
+        self.background_loops = False
         self._part_loops = None
         self.drawn_loops = {}
         self.drawn_loop_batches = {}
@@ -229,10 +238,7 @@ class RegionEditor:
         if hit is not None and self.edits_face(hit.face):
             face, point = hit.face, hit.point
             self.hovered_part = self.regions_of_part[self.joined[face]]
-            if self.hovered_part not in self.drawn_loops:
-                loops = self.part_loops.through(self.hovered_part)
-                self.drawn_loops[self.hovered_part] = self._drawn_loops(loops)
-            drawn = self.drawn_loops[self.hovered_part]
+            drawn = self.drawn_loops.get(self.hovered_part)
             pair, closest = self.border_near(face, point)
             if drawn is not None:
                 nearest = self._nearest_drawn_loop(drawn, point)
@@ -259,7 +265,7 @@ class RegionEditor:
                 self._pixels_apart(region, point, closest) <= BORDER_PICK_PIXELS
             ):
                 self.hovered = pair
-            else:
+            elif self.loop_worker is None or self.hovered_part in self.drawn_loops:
                 self._hover_loop_under(face, point)
         if self.hovered is None:
             self.hovered_borders = frozenset()
@@ -276,6 +282,31 @@ class RegionEditor:
         if self._part_loops is None:
             self._part_loops = PartLoops(self.loop_inputs)
         return self._part_loops
+
+    def start_loop_worker(self, *, prepared=None):
+        self.background_loops = True
+        if self.loop_worker is not None:
+            self.loop_worker.close()
+        missing = [
+            part for part in self.regions_of_part[1:] if part not in self.drawn_loops
+        ]
+        self.loop_worker = None
+        if not missing:
+            if prepared is not None:
+                prepared.close()
+            return
+        self.loop_worker = prepared or start_loop_preparation(self.arrays)
+        self.loop_worker.send_input((self.loop_inputs._replace(mesh=None), missing))
+
+    def finish_loop_worker(self):
+        worker, self.loop_worker = self.loop_worker, None
+        parts, loops = worker.result()
+        if self._part_loops is None:
+            self._part_loops = parts
+        else:
+            self._part_loops.loop_regions.update(parts.loop_regions)
+        for part, vertices in loops.items():
+            self.drawn_loops[part] = self._drawn_loops(vertices)
 
     def _drawn_loops(self, loops):
         if not loops:
@@ -470,6 +501,8 @@ class RegionEditor:
         self.hovered_loops = NO_LOOPS
         self.hovered_part = None
         self._join_parts()
+        if self.background_loops:
+            self.start_loop_worker()
         self.write()
 
     def _edge_flags(self, edges):

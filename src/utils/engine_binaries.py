@@ -20,6 +20,11 @@ def get_engine_binary_name(name):
     return f"{name}.exe" if platform.system() == "Windows" else name
 
 
+def get_loop_library_path(tools):
+    suffix = {"windows": ".dll", "linux": ".so", "macos-arm64": ".dylib"}
+    return tools.with_name("uvgami-loops" + suffix[get_platform_tag()]).resolve()
+
+
 def local_engine_dirs():
     override = os.environ.get(ENGINE_DIR_ENV_VAR)
     if override:

@@ -1,18 +1,20 @@
 import itertools
 import math
+from array import array
 from collections import namedtuple
+from functools import cached_property
 
 import numpy
 
 from .mesh import (
     corners_of_faces,
     face_starts,
-    faces_from_arrays,
     find_root,
     next_corners_in_face,
     undirected_edge_keys,
 )
 
+SliceCorners = namedtuple("SliceCorners", "offsets vertices edges")
 Strip = namedtuple("Strip", "faces crossed_edges")
 Slice = namedtuple("Slice", "strip plane_distances length")
 
@@ -42,19 +44,20 @@ def _faces_of_edges(edge_of_corner, face_of_corner, face_counts):
 
 
 class PlaneDistances(dict):
-    def __init__(self, position_list, origin_vertex, direction):
+    def __init__(self, positions, origin_vertex, direction):
         super().__init__({origin_vertex: 0.0})
-        self.position_list = position_list
-        self.origin = position_list[origin_vertex]
+        self.positions = positions
+        self.origin = positions[3 * origin_vertex : 3 * origin_vertex + 3]
         self.direction = direction
 
     def __missing__(self, vertex):
-        point = self.position_list[vertex]
+        start = 3 * vertex
+        point = self.positions
         origin, direction = self.origin, self.direction
         distance = self[vertex] = (
-            (point[0] - origin[0]) * direction[0]
-            + (point[1] - origin[1]) * direction[1]
-            + (point[2] - origin[2]) * direction[2]
+            (point[start] - origin[0]) * direction[0]
+            + (point[start + 1] - origin[1]) * direction[1]
+            + (point[start + 2] - origin[2]) * direction[2]
         )
         return distance
 
@@ -62,8 +65,13 @@ class PlaneDistances(dict):
 SLICE_START_CELLS_PER_REGION = 300
 
 
+def _index_buffer(indices):
+    return array("q", numpy.asarray(indices, dtype=numpy.int64).tobytes())
+
+
 class EdgeLoops:
     def __init__(self, positions, corners, totals):
+        self.native = None
         positions = numpy.asarray(positions, dtype=numpy.float64)
         corners = numpy.asarray(corners, dtype=numpy.int64)
         totals = numpy.asarray(totals, dtype=numpy.int64)
@@ -91,6 +99,9 @@ class EdgeLoops:
         order = numpy.argsort(sources, kind="stable")
         sources, targets = sources[order], targets[order]
         entry_edges = numpy.concatenate([numpy.arange(edge_count)] * 2)[order]
+        self._entry_edges = _index_buffer(entry_edges)
+        self._edge_keys = keys
+        self._forward_entries = numpy.flatnonzero(order < edge_count)
 
         face_normals = numpy.zeros((len(totals), 3))
         numpy.add.at(
@@ -112,14 +123,29 @@ class EdgeLoops:
         )
         valence = numpy.bincount(sources, minlength=vertex_count)
 
-        self._start = numpy.searchsorted(
-            sources, numpy.arange(vertex_count + 1)
-        ).tolist()
-        self._target = targets.tolist()
-        self._faces = list(
-            zip(first_faces[entry_edges].tolist(), second_faces[entry_edges].tolist())
-        )
-        self._quad = ((valence == 4) & ~boundary & (not_quad == 0)).tolist()
+        starts = numpy.append(face_starts(valence), len(sources))
+        self._start = _index_buffer(starts)
+        self._target = _index_buffer(targets)
+        regular = (valence == 4) & ~boundary & (not_quad == 0)
+        incoming = numpy.flatnonzero(regular[targets])
+        opposite = numpy.full(len(targets), -1, dtype=numpy.int64)
+        for offset in range(4):
+            if not len(incoming):
+                break
+            candidate = starts[targets[incoming]] + offset
+            arriving = entry_edges[incoming]
+            leaving = entry_edges[candidate]
+            across = (
+                (first_faces[leaving] != first_faces[arriving])
+                & (first_faces[leaving] != second_faces[arriving])
+                & (second_faces[leaving] != first_faces[arriving])
+                & (second_faces[leaving] != second_faces[arriving])
+            )
+            opposite[incoming[across]] = candidate[across]
+            incoming = incoming[~across]
+        if len(incoming):
+            raise ValueError(f"vertex {targets[incoming[0]]} has no opposite edge")
+        self._opposite = _index_buffer(opposite)
 
     def _entry(self, tail, head):
         for entry in range(self._start[tail], self._start[tail + 1]):
@@ -127,44 +153,40 @@ class EdgeLoops:
                 return entry
         raise ValueError(f"no edge between vertices {tail} and {head}")
 
-    def _opposite(self, entry):
-        vertex = self._target[entry]
-        arriving_faces = set(self._faces[entry])
-        for candidate in range(self._start[vertex], self._start[vertex + 1]):
-            if arriving_faces.isdisjoint(self._faces[candidate]):
-                return candidate
-        raise ValueError(f"vertex {vertex} has no edge across from the arriving one")
-
-    def _quad_walk(self, allowed, tail, head, walked):
-        entry = self._entry(tail, head)
+    def _quad_walk(self, allowed, tail, entry, walked):
+        head = self._target[entry]
+        walked.add(self._entry_edges[entry])
         vertices = [tail, head]
-        while self._quad[self._target[entry]]:
-            entry = self._opposite(entry)
+        visited = {tail, head}
+        while (entry := self._opposite[entry]) >= 0:
             vertex = self._target[entry]
             if vertex == tail:
+                walked.add(self._entry_edges[entry])
                 return vertices, True
             stop = (
-                vertex in vertices
+                vertex in visited
                 or not allowed[vertex]
-                or (min(vertices[-1], vertex), max(vertices[-1], vertex)) in walked
+                or self._entry_edges[entry] in walked
             )
             if stop:
                 return vertices, False
+            visited.add(vertex)
+            walked.add(self._entry_edges[entry])
             vertices.append(vertex)
         return vertices, False
 
     def quad_loops(self, region, allowed):
+        tails, heads = region.vertices[region.edges].T
+        edges = numpy.searchsorted(self._edge_keys, undirected_edge_keys(tails, heads))
+        entries = self._forward_entries[edges]
+        if self.native is not None:
+            return self.native.quad_loops(self, tails, entries, allowed)
         walked = set()
         loops = []
-        for tail, head in region.vertices[region.edges].tolist():
-            if not (allowed[tail] and allowed[head]) or (tail, head) in walked:
+        for tail, edge, entry in zip(tails.tolist(), edges.tolist(), entries.tolist()):
+            if edge in walked or not allowed[tail] or not allowed[self._target[entry]]:
                 continue
-            vertices, closed = self._quad_walk(allowed, tail, head, walked)
-            following = vertices[1:] + vertices[:1] if closed else vertices[1:]
-            walked.update(
-                (min(start, end), max(start, end))
-                for start, end in zip(vertices, following)
-            )
+            vertices, closed = self._quad_walk(allowed, tail, entry, walked)
             if closed:
                 loops.append(vertices)
         return loops
@@ -206,7 +228,9 @@ class EdgeLoops:
     def quad_loop(self, allowed, tail, head):
         if not (allowed[tail] and allowed[head]):
             return None
-        vertices, closed = self._quad_walk(allowed, tail, head, set())
+        vertices, closed = self._quad_walk(
+            allowed, tail, self._entry(tail, head), set()
+        )
         return vertices if closed else None
 
     def find_loop(self, region, tail, head):
@@ -219,7 +243,9 @@ class EdgeLoops:
         across = _unit(
             numpy.cross(self.positions[head] - self.positions[tail], surface_normal)
         )
-        return region.sliced_loop(tail, across, numpy.cross(surface_normal, across))
+        return region.sliced_loop(
+            tail, across, numpy.cross(surface_normal, across), native=self.native
+        )
 
 
 FaceTree = namedtuple("FaceTree", "order position end child_of_pair")
@@ -305,10 +331,12 @@ class FaceTreeRegion:
         self.corner_faces = numpy.repeat(numpy.arange(len(self.faces)), self.face_sizes)
 
         inside = in_region[face_pairs.first] & in_region[face_pairs.second]
+        local_faces = numpy.empty(len(in_region), dtype=numpy.int64)
+        local_faces[self.faces] = numpy.arange(len(self.faces))
         self.local_face_pairs = numpy.stack(
             [
-                numpy.searchsorted(self.faces, face_pairs.first[inside]),
-                numpy.searchsorted(self.faces, face_pairs.second[inside]),
+                local_faces[face_pairs.first[inside]],
+                local_faces[face_pairs.second[inside]],
             ],
             axis=1,
         )
@@ -317,17 +345,22 @@ class FaceTreeRegion:
         )
         self.pairs_by_edge_key = numpy.argsort(pair_edge_keys)
         self.sorted_pair_edge_keys = pair_edge_keys[self.pairs_by_edge_key]
-        self.tree = _face_tree(len(self.faces), self.local_face_pairs)
+        build_tree = (
+            _face_tree if edge_loops.native is None else edge_loops.native.face_tree
+        )
+        self.tree = build_tree(len(self.faces), self.local_face_pairs)
 
-        pair_vertices = numpy.searchsorted(self.vertices, face_pairs.edges[inside])
+        off_tree_pairs = numpy.flatnonzero(self.tree.child_of_pair < 0)
+        pair_vertices = numpy.searchsorted(
+            self.vertices, face_pairs.edges[inside][off_tree_pairs]
+        )
         border_node = len(self.vertices)
         pair_nodes = numpy.where(
-            interior[self.vertices][pair_vertices], pair_vertices, border_node
+            self.local_interior[pair_vertices], pair_vertices, border_node
         )
-        off_tree_pairs = numpy.flatnonzero(self.tree.child_of_pair < 0)
         parent = list(range(border_node + 1))
         closes_edge_cycle = []
-        for tail, head in pair_nodes[off_tree_pairs].tolist():
+        for tail, head in pair_nodes.tolist():
             tail_root, head_root = find_root(parent, tail), find_root(parent, head)
             closes_edge_cycle.append(tail_root == head_root)
             parent[tail_root] = head_root
@@ -340,11 +373,23 @@ COARSE_TILT_DEGREES = range(0, 180, 30)
 FINE_TILT_DEGREES = 10
 
 
+def slice_direction(across, along, tilt_degrees):
+    tilt = math.radians(tilt_degrees)
+    return across * math.cos(tilt) + along * math.sin(tilt)
+
+
+def shortest_slice(trace):
+    slices = {tilt: trace(tilt) for tilt in COARSE_TILT_DEGREES}
+    coarse_best = min(slices, key=lambda tilt: slices[tilt].length)
+    for tilt in (coarse_best - FINE_TILT_DEGREES, coarse_best + FINE_TILT_DEGREES):
+        slices[tilt % 180] = trace(tilt % 180)
+    return min(slices.values(), key=lambda result: result.length)
+
+
 class LoopRegion(FaceTreeRegion):
     def __init__(self, edge_loops, in_region, face_pairs):
         super().__init__(edge_loops, in_region, face_pairs)
         self.positions = edge_loops.positions[self.vertices]
-        self.position_list = self.positions.tolist()
 
         totals = self.face_sizes
         corners = self.corners
@@ -357,15 +402,13 @@ class LoopRegion(FaceTreeRegion):
             return_counts=True,
         )
         self.edges = numpy.stack([keys >> 32, keys & 0xFFFFFFFF], axis=1)
-        self.face_edges = faces_from_arrays(corner_edges, totals)
         first_faces, second_faces = _faces_of_edges(
             corner_edges, self.corner_faces, face_counts
         )
-        self.edge_first_faces = first_faces.tolist()
-        self.edge_second_faces = numpy.where(
-            face_counts == 2, second_faces, -1
-        ).tolist()
-        self.face_vertices = faces_from_arrays(corners, totals)
+        self.edge_first_faces = _index_buffer(first_faces)
+        self.edge_second_faces = _index_buffer(
+            numpy.where(face_counts == 2, second_faces, -1)
+        )
         self.corner_edges = corner_edges
         self.next_corner_vertices = next_corner_vertices
         self.corners_by_vertex = numpy.argsort(corners, kind="stable")
@@ -373,30 +416,27 @@ class LoopRegion(FaceTreeRegion):
             corners, minlength=len(self.vertices)
         )
         self.vertex_corner_starts = face_starts(self.vertex_corner_counts)
-        self.vertex_faces = faces_from_arrays(
-            self.corner_faces[self.corners_by_vertex], self.vertex_corner_counts
-        )
 
-    def sliced_loop(self, tail, across, along):
+    def sliced_loop(self, tail, across, along, *, native):
         tail = int(numpy.searchsorted(self.vertices, tail))
-        slices = {}
-        for tilt in COARSE_TILT_DEGREES:
-            slices[tilt] = self._slice(tail, across, along, tilt)
-        coarse_best = min(slices, key=lambda tilt: slices[tilt].length)
-        for tilt in (coarse_best - FINE_TILT_DEGREES, coarse_best + FINE_TILT_DEGREES):
-            slices[tilt % 180] = self._slice(tail, across, along, tilt % 180)
-        best = slices[min(slices, key=lambda tilt: slices[tilt].length)]
-        if best.strip is None:
-            return None
-        loop = self._snapped_loop(tail, best.strip.faces, best.plane_distances)
+        if native is not None:
+            loop = native.sliced_loop(self, tail, across, along)
+        else:
+            best = shortest_slice(lambda tilt: self._slice(tail, across, along, tilt))
+            if best.strip is None:
+                return None
+            loop = self._snapped_loop(tail, best.strip.faces, best.plane_distances)
         if loop is None:
             return None
         return self.vertices[loop].tolist()
 
+    @cached_property
+    def slice_positions(self):
+        return array("d", self.positions.tobytes())
+
     def _slice(self, tail, across, along, tilt_degrees):
-        tilt = math.radians(tilt_degrees)
-        direction = (across * math.cos(tilt) + along * math.sin(tilt)).tolist()
-        plane_distances = PlaneDistances(self.position_list, tail, direction)
+        direction = slice_direction(across, along, tilt_degrees).tolist()
+        plane_distances = PlaneDistances(self.slice_positions, tail, direction)
         strip = self._strip(tail, plane_distances)
         if strip is None:
             return Slice(strip, plane_distances, math.inf)
@@ -416,18 +456,33 @@ class LoopRegion(FaceTreeRegion):
         ).sum()
         return Slice(strip, plane_distances, float(length))
 
+    @cached_property
+    def slice_corners(self):
+        offsets = numpy.append(self.face_corner_starts, len(self.corners))
+        return SliceCorners(
+            _index_buffer(offsets),
+            _index_buffer(self.corners),
+            _index_buffer(self.corner_edges),
+        )
+
     def _crossed_edges(self, face, plane_distances):
-        above = [plane_distances[vertex] >= 0 for vertex in self.face_vertices[face]]
+        corners = self.slice_corners
+        start, end = corners.offsets[face], corners.offsets[face + 1]
+        above = [plane_distances[vertex] >= 0 for vertex in corners.vertices[start:end]]
         return [
             edge
             for tail_above, head_above, edge in zip(
-                above, above[1:] + above[:1], self.face_edges[face]
+                above, above[1:] + above[:1], corners.edges[start:end]
             )
             if tail_above != head_above
         ]
 
     def _strip(self, tail, plane_distances):
-        for start_face in self.vertex_faces[tail]:
+        start = self.vertex_corner_starts[tail]
+        corners = self.corners_by_vertex[
+            start : start + self.vertex_corner_counts[tail]
+        ]
+        for start_face in self.corner_faces[corners].tolist():
             crossed = self._crossed_edges(start_face, plane_distances)
             if len(crossed) == 2:
                 break
@@ -435,6 +490,7 @@ class LoopRegion(FaceTreeRegion):
             return None
         face, leaving = start_face, crossed[1]
         strip, strip_edges = [start_face], [leaving]
+        offsets, vertices, edges = self.slice_corners
         while True:
             first, second = (
                 self.edge_first_faces[leaving],
@@ -445,10 +501,25 @@ class LoopRegion(FaceTreeRegion):
             face = second if first == face else first
             if face == start_face:
                 return Strip(strip, strip_edges)
-            crossed = self._crossed_edges(face, plane_distances)
-            if len(crossed) != 2:
-                return None
-            leaving = crossed[1] if crossed[0] == leaving else crossed[0]
+            start = offsets[face]
+            if offsets[face + 1] - start == 3:
+                # the entering edge already has one vertex on each side of the plane
+                if edges[start] == leaving:
+                    corner = 1
+                elif edges[start + 1] == leaving:
+                    corner = 2
+                else:
+                    corner = 0
+                following = (corner + 1) % 3
+                above = plane_distances[vertices[start + corner]] >= 0
+                if above == (plane_distances[vertices[start + following]] >= 0):
+                    corner = following
+                leaving = edges[start + corner]
+            else:
+                crossed = self._crossed_edges(face, plane_distances)
+                if len(crossed) != 2:
+                    return None
+                leaving = crossed[1] if crossed[0] == leaving else crossed[0]
             strip.append(face)
             strip_edges.append(leaving)
 
@@ -755,3 +826,16 @@ class PartLoops:
             if mostly_inside(part_region, loop)
             and far_side_spans(self.around(loop), loop) is not None
         ]
+
+
+def prepare_part_loops(mesh, *, library_path, receive):
+    edge_loops = EdgeLoops(*mesh)
+    if library_path is not None:
+        from .native_loops import LoopLibrary
+
+        edge_loops.native = LoopLibrary(library_path)
+    inputs, parts_to_build = receive()
+    parts = PartLoops(inputs._replace(mesh=mesh), edge_loops=edge_loops)
+    loops = {part: parts.through(part) for part in parts_to_build}
+    edge_loops.native = None
+    return parts, loops

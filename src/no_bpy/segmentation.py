@@ -7,10 +7,11 @@ import numpy
 from .engine_run import (
     INTEGER,
     new_run_folder,
+    packed_mesh_arrays,
     packed_reader,
     poll_run,
     start_run,
-    write_obj,
+    write_packed,
 )
 from .mesh import (
     faces_from_arrays,
@@ -274,10 +275,9 @@ def segment_job(
     progress=None,
 ):
     positions, corners, totals = mesh
-    faces = faces_from_arrays(corners, totals)
     folder = new_run_folder(workdir)
-    input_path = folder / f"{INPUT_STEM}.obj"
-    write_obj(input_path, positions.tolist(), faces)
+    input_path = folder / f"{INPUT_STEM}.bin"
+    write_packed(input_path, packed_mesh_arrays(mesh))
     write_face_values(folder / f"{INPUT_STEM}_modes", surface_modes)
     if kept_faces.any():
         (folder / f"{INPUT_STEM}_kept").write_text(
@@ -292,7 +292,7 @@ def segment_job(
         [*command.args, "segment", input_path, output_path, *fine_flags],
         command.env,
         output_path,
-        len(faces),
+        len(totals),
         functools.partial(_read_regions, fine_cut=fine_cut),
     )
     regions = poll_run(run, cancelled, progress)

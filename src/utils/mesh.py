@@ -49,18 +49,6 @@ def world_positions(mesh, matrix):
     return transform_positions(vertex_position_array(mesh), matrix)
 
 
-def lifted_triangles(mesh, positions, lift):
-    triangles = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int64)
-    mesh.loop_triangles.foreach_get("vertices", triangles)
-    triangle_faces = numpy.empty(len(mesh.loop_triangles), dtype=numpy.int64)
-    mesh.loop_triangle_polygons.foreach_get("value", triangle_faces)
-    normals = numpy.empty(len(mesh.polygons) * 3)
-    mesh.polygons.foreach_get("normal", normals)
-    offsets = normals.reshape(-1, 3)[triangle_faces] * lift
-    corners = positions[triangles.reshape(-1, 3)] + offsets[:, None, :]
-    return corners, triangle_faces
-
-
 def triangle_loops_and_faces(mesh):
     count = len(mesh.loop_triangles)
     loops = numpy.empty(count * 3, dtype=numpy.int32)

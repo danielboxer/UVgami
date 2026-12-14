@@ -13,6 +13,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 INPUT_NAME = "input"
+FOLLOWUP_NAME = "followup"
 RESULT_NAME = "result"
 CANCEL_NAME = "cancel"
 STDOUT_NAME = "stdout"
@@ -125,9 +126,18 @@ class WorkerProcess:
         python_command, env = python_process([SOURCE_FOLDER])
         run_worker = f"import sys; from {WORKER_PACKAGE}.worker import run_in_worker; run_in_worker(sys.argv[1])"
         command = [*python_command, "-c", run_worker, str(self._folder)]
+        waits_for_input = "receive" in inspect.signature(function).parameters
         self.process = start_logged(
-            command, self._folder, env, stdin=subprocess.DEVNULL
+            command,
+            self._folder,
+            env,
+            stdin=subprocess.PIPE if waits_for_input else subprocess.DEVNULL,
         )
+
+    def send_input(self, value):
+        with (self._folder / FOLLOWUP_NAME).open("wb") as file:
+            pickle.dump(value, file, pickle.HIGHEST_PROTOCOL)
+        self.process.stdin.close()
 
     def done(self):
         return self.process.poll() is not None
@@ -159,6 +169,8 @@ class WorkerProcess:
 
     def close(self):
         stop_process(self.process, self._folder)
+        if self.process.stdin is not None:
+            self.process.stdin.close()
 
 
 CACHED_RESULT_COUNT = 8
@@ -241,6 +253,14 @@ def run_in_worker(folder):
         kwargs["cancelled"] = _cancel_requested(folder)
     if "progress" in parameters:
         kwargs["progress"] = _print_progress
+    if "receive" in parameters:
+
+        def receive():
+            sys.stdin.buffer.read()
+            with (folder / FOLLOWUP_NAME).open("rb") as file:
+                return _InputUnpickler(file, caller_package).load()
+
+        kwargs["receive"] = receive
     try:
         outcome = (True, function(*args, **kwargs))
     except Exception as error:
