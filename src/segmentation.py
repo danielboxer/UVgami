@@ -8,7 +8,7 @@ from .no_bpy.mesh import MeshArrays, bounding_box_diagonal
 from .no_bpy.segmentation import segment_job, stored_segment_job
 
 # from .no_bpy.segmentation import split_loop_job, split_region_job
-from .no_bpy.worker import cached_worker
+from .no_bpy.worker import CachedTask, WorkerProcess, cached_worker
 from .part_overrides import KEEP_ATTRIBUTE, face_values, surface_modes
 from .proxy import part_triangles
 from .utils.mesh import (
@@ -104,27 +104,41 @@ def clear_regions(mesh):
 
 
 def segment_work(
-    mesh, positions, segment_command, unset_mode, *, fine_cut, material_seams
+    mesh,
+    positions,
+    segment_command,
+    unset_mode,
+    *,
+    fine_cut,
+    material_seams,
 ):
-    stored = stored_regions(mesh)
-    if stored is not None:
-        return cached_worker(
-            stored_segment_job,
-            segment_command,
-            get_extension_dir_path() / "segment",
-            MeshArrays(positions, *loop_vertices_and_face_sizes(mesh)),
-            surface_modes(mesh, unset_mode),
-            *stored,
-        )
-    return cached_worker(
-        segment_job,
+    inputs = (
         segment_command,
         get_extension_dir_path() / "segment",
         MeshArrays(positions, *loop_vertices_and_face_sizes(mesh)),
         surface_modes(mesh, unset_mode),
-        face_values(mesh, KEEP_ATTRIBUTE) != 0,
-        fine_cut=fine_cut,
-        material_indices=material_indices(mesh) if material_seams else None,
+    )
+    stored = stored_regions(mesh)
+    if stored is not None:
+        return cached_worker(stored_segment_job, *inputs, *stored)
+    kept = face_values(mesh, KEEP_ATTRIBUTE) != 0
+    materials = material_indices(mesh) if material_seams else None
+
+    def from_cache(regions):
+        if fine_cut:
+            return regions if regions.fine_labels is not None else None
+        return regions._replace(fine_labels=None)
+
+    return CachedTask(
+        (segment_job.__name__, inputs, kept, materials),
+        lambda: WorkerProcess(
+            segment_job,
+            *inputs,
+            kept,
+            fine_cut=fine_cut,
+            material_indices=materials,
+        ),
+        from_cache=from_cache,
     )
 
 

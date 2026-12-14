@@ -166,16 +166,19 @@ _cached_results = OrderedDict()
 
 
 class CachedTask:
-    def __init__(self, inputs, start):
+    def __init__(self, inputs, start, *, from_cache=None):
         self._key = hashlib.blake2b(
             pickle.dumps(inputs, pickle.HIGHEST_PROTOCOL)
         ).digest()
-        self._cached = _cached_results.get(self._key)
-        self._task = None
-        if self._cached is None:
-            self._task = start()
-        else:
-            _cached_results.move_to_end(self._key)
+        cached = _cached_results.get(self._key)
+        if cached is not None:
+            value = pickle.loads(cached)
+            self._cached = value if from_cache is None else from_cache(value)
+            if from_cache is None or self._cached is not None:
+                _cached_results.move_to_end(self._key)
+                self._task = None
+                return
+        self._task = start()
 
     def done(self):
         return self._task is None or self._task.done()
@@ -186,7 +189,7 @@ class CachedTask:
 
     def result(self):
         if self._task is None:
-            return pickle.loads(self._cached)
+            return self._cached
         value = self._task.result()
         _cached_results[self._key] = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
         if len(_cached_results) > CACHED_RESULT_COUNT:
