@@ -527,6 +527,7 @@ class SessionBuilder:
             self.segment_command,
             self.engine.unset_surface_mode(props),
             fine_cut=False,
+            segmentation_detail=props.segmentation_detail,
             material_seams=props.material_seams,
         )
         return self._wait(

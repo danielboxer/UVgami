@@ -1,6 +1,6 @@
 import bpy
 
-from ..ui.props import WEIGHTS_SETTING
+from ..ui.props import WEIGHTS_SETTING, setting_with_value
 from ..utils.paths import get_addon_id, read_manifest
 from ..utils.ui import setting_group_and_name, tag_redraw
 from .guides import clear_weights
@@ -8,6 +8,8 @@ from .stop import group_targets
 
 
 def reset_prop(group, prop):
+    if prop == "segmentation_detail":
+        group.segmentation_detail = group.bl_rna.properties[prop].default
     group.property_unset(prop)
     if prop in group:
         del group[prop]
@@ -46,17 +48,19 @@ class UVGAMI_OT_reset_setting(bpy.types.Operator):
     bl_options = {"UNDO", "INTERNAL"}
 
     path: bpy.props.StringProperty()
-    label: bpy.props.StringProperty()
 
     @classmethod
     def description(cls, context, properties):
-        return f"{properties.label}. Click to reset to default"
+        setting = setting_with_value(context.scene.uvgami, properties.path)
+        return f"{setting} (Click to reset)"
 
     def execute(self, context):
         if self.path == WEIGHTS_SETTING:
             for obj in context.selected_objects:
                 clear_weights(obj)
         else:
+            if self.path == "split_regions":
+                reset_prop(context.scene.uvgami, "segmentation_detail")
             reset_prop(*setting_group_and_name(context.scene.uvgami, self.path))
         # unset skips the notifier a normal click sends
         tag_redraw()

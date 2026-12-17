@@ -42,12 +42,10 @@ def draw_active(layout, settings, context):
     hidden = len(settings) - limit
     if hidden > 0:
         settings = settings[: limit - 1]
-    for icon, label, path in settings:
-        op = row.operator(
+    for icon, _, path in settings:
+        row.operator(
             "uvgami.reset_setting", text="", emboss=False, **icon_keywords(icon)
-        )
-        op.label = label
-        op.path = path
+        ).path = path
     if hidden > 0:
         row.label(text=f"+{hidden + 1}")
 

@@ -9,6 +9,7 @@ from ..unwrap.manager import manager
 from ..utils.custom_icons import icon_keywords
 from ..utils.paths import read_manifest
 from ..utils.ui import draw_active
+from ..utils.uvgami_tools import SUPPORTS_SEGMENTATION_DETAIL
 from .props import (
     SETTING_ICONS_AND_LABELS,
     WEIGHTS_SETTING,
@@ -346,12 +347,6 @@ class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
             _setting_label(split, "material_seams")
             split.prop(props, "material_seams")
 
-        if engine.supports_regions:
-            split = box.split(factor=0.7)
-            split.active = not engine.uses_import_uvs(props)
-            _setting_label(split, "split_regions")
-            split.prop(props, "split_regions")
-
         if engine.supports_symmetry:
             split = box.split(factor=0.7)
             split.active = not engine.uses_import_uvs(props)
@@ -365,6 +360,17 @@ class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
             # weld = box.row()
             # weld.active = engine.uses_symmetry(props) and engine.supports_plane_glue
             # weld.prop(props, "sym_weld")
+
+        if engine.supports_regions:
+            split = box.split(factor=0.7)
+            split.active = not engine.uses_import_uvs(props)
+            _setting_label(split, "split_regions")
+            split.prop(props, "split_regions")
+            if SUPPORTS_SEGMENTATION_DETAIL and props.split_regions:
+                row = box.row()
+                row.active = not engine.uses_import_uvs(props) and not manager.is_active
+                row.label(text="Detail", icon="BLANK1")
+                row.prop(props, "segmentation_detail", text="", slider=True)
 
 
 ICON_BUTTON_SPLIT = 0.85

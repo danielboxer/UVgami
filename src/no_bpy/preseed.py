@@ -39,7 +39,8 @@ SURFACE_MODE_CODES = {"ORGANIC": 1, "HARD": 2, "AUTO": 3}
 
 SegmentRegions = collections.namedtuple(
     "SegmentRegions",
-    "surface_modes border_edges region_count labels fine_labels hand_edited",
+    "surface_modes border_edges region_count labels fine_labels hand_edited base_labels",
+    defaults=[None],
 )
 
 HARDSURFACE_SEAMS_NAME = "seams.txt"

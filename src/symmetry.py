@@ -204,6 +204,10 @@ def mirror_segmentation(mesh, segmentation, symmetry):
     if not mirrored or not segmentation.border_edges or segmentation.hand_edited:
         return symmetry, segmentation
 
+    base_labels = segmentation.base_labels
+    if base_labels is None:
+        base_labels = segmentation.labels
+
     def mirrored_regions(labels):
         return symmetric_regions(
             tools_command(),
@@ -214,6 +218,7 @@ def mirror_segmentation(mesh, segmentation, symmetry):
             symmetry.center,
             symmetry.tolerance,
             symmetry.symmetric_faces,
+            base_labels=None if labels is base_labels else base_labels,
         )
 
     regions = mirrored_regions(segmentation.labels)

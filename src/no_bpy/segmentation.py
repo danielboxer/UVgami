@@ -1,5 +1,4 @@
 import collections
-import functools
 from collections import namedtuple
 
 import numpy
@@ -50,7 +49,7 @@ OUTPUT_NAME = "regions.bin"
 # SplitRegion = namedtuple("SplitRegion", ["labels", "piece"])
 
 
-def _read_regions(path, face_count, *, fine_cut):
+def _read_regions(path, face_count, *, fine_cut, include_base):
     take = packed_reader(path.read_bytes())
     region_count, border_count = take(INTEGER, 2).tolist()
     surface_modes = take(INTEGER, face_count)
@@ -64,6 +63,7 @@ def _read_regions(path, face_count, *, fine_cut):
         labels,
         fine_labels,
         hand_edited=False,
+        base_labels=take(INTEGER, face_count) if include_base else None,
     )
 
 
@@ -232,6 +232,11 @@ def labels_split_by_material(labels, materials, face_pairs, face_areas):
 
 def regions_split_by_material(regions, materials, face_pairs, face_areas):
     labels = labels_split_by_material(regions.labels, materials, face_pairs, face_areas)
+    base_labels = regions.base_labels
+    if base_labels is not None:
+        base_labels = labels_split_by_material(
+            base_labels, materials, face_pairs, face_areas
+        )
     fine_labels = regions.fine_labels
     if fine_labels is not None:
         fine_labels = nested_fine_labels(labels, fine_labels)
@@ -249,6 +254,7 @@ def regions_split_by_material(regions, materials, face_pairs, face_areas):
         region_count=len(numpy.unique(labels[labels > 0])),
         labels=labels,
         fine_labels=fine_labels,
+        base_labels=base_labels,
     )
 
 
@@ -270,13 +276,15 @@ def segment_job(
     # stored_labels=None,
     *,
     fine_cut,
+    tree_folder=None,
+    segmentation_detail=1.0,
     material_indices=None,
     preview_path=None,
     cancelled=None,
     progress=None,
 ):
     positions, corners, totals = mesh
-    folder = new_run_folder(workdir)
+    folder = new_run_folder(tree_folder or workdir)
     input_path = folder / f"{INPUT_STEM}.bin"
     write_packed(input_path, packed_mesh_arrays(mesh))
     write_face_values(folder / f"{INPUT_STEM}_modes", surface_modes)
@@ -287,16 +295,31 @@ def segment_job(
     # if stored_labels is not None and stored_labels.any():
     #     labels[segmented] = stored_labels[segmented]
     output_path = folder / OUTPUT_NAME
-    fine_flags = ["--fine"] if fine_cut else []
+    flags = ["--fine"] if fine_cut else []
+    if tree_folder:
+        trees = tree_folder / "trees.bin"
+        pending = folder / "trees.bin"
+        flags.extend(["--trees", trees if trees.exists() else pending])
+    if segmentation_detail != 1.0:
+        flags.extend(["--detail", f"{segmentation_detail:.1f}", "--base"])
     if preview_path is not None:
-        fine_flags.extend(["--preview", preview_path])
+        flags.extend(["--preview", preview_path])
+
+    def read(path, face_count):
+        regions = _read_regions(
+            path, face_count, fine_cut=fine_cut, include_base=segmentation_detail != 1.0
+        )
+        if tree_folder and pending.exists() and not trees.exists():
+            pending.rename(trees)
+        return regions
+
     run = start_run(
         folder,
-        [*command.args, "segment", input_path, output_path, *fine_flags],
+        [*command.args, "segment", input_path, output_path, *flags],
         command.env,
         output_path,
         len(totals),
-        functools.partial(_read_regions, fine_cut=fine_cut),
+        read,
     )
     regions = poll_run(run, cancelled, progress)
     if material_indices is None:

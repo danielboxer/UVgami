@@ -48,6 +48,7 @@ def _start(
     flags,
     read,
     labels=None,
+    base_labels=None,
     uvs=None,
     symmetric=None,
 ):
@@ -60,6 +61,10 @@ def _start(
     if labels is not None:
         paths.append(folder / LABELS_NAME)
         paths[-1].write_text("".join(f"{label}\n" for label in labels.tolist()))
+    if base_labels is not None:
+        base_path = folder / "base.txt"
+        base_path.write_text("".join(f"{label}\n" for label in base_labels.tolist()))
+        flags.extend(["--base", base_path])
     if uvs is not None:
         paths.append(folder / UVS_NAME)
         paths[-1].write_text("".join(f"{u!r} {v!r}\n" for u, v in uvs.tolist()))
@@ -165,6 +170,7 @@ def symmetric_regions(
     center,
     tolerance,
     symmetric,
+    base_labels=None,
 ):
     def read(folder):
         kept_side, region_count = map(int, done_text(folder).split())
@@ -188,6 +194,7 @@ def symmetric_regions(
         flags,
         read,
         labels=labels,
+        base_labels=base_labels,
         symmetric=symmetric,
     )
     return poll_run(run, None)

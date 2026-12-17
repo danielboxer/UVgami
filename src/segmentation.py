@@ -1,4 +1,7 @@
+import functools
+import tempfile
 from collections import namedtuple
+from pathlib import Path
 
 import bmesh
 import numpy
@@ -8,7 +11,13 @@ from .no_bpy.mesh import MeshArrays, bounding_box_diagonal
 from .no_bpy.segmentation import segment_job, stored_segment_job
 
 # from .no_bpy.segmentation import split_loop_job, split_region_job
-from .no_bpy.worker import CachedTask, WorkerProcess, cached_worker
+from .no_bpy.worker import (
+    CACHED_RESULT_COUNT,
+    CachedTask,
+    WorkerProcess,
+    cached_worker,
+    task_key,
+)
 from .part_overrides import KEEP_ATTRIBUTE, face_values, surface_modes
 from .proxy import part_triangles
 from .utils.mesh import (
@@ -20,6 +29,7 @@ from .utils.mesh import (
     vertex_position_array,
 )
 from .utils.paths import get_extension_dir_path
+from .utils.uvgami_tools import SUPPORTS_SEGMENTATION_TREES
 
 # fine region numbers per face from one up, zero outside the regions, written by Edit Regions
 REGION_ATTRIBUTE = "uvgami_region"
@@ -90,17 +100,24 @@ def write_no_seams_marks(mesh, marks):
     attribute.data.foreach_set("value", marks)
 
 
+REGION_ATTRIBUTES = (
+    REGION_ATTRIBUTE,
+    BORDER_ATTRIBUTE,
+    LOOP_ATTRIBUTE,
+    NO_SEAMS_MARK_ATTRIBUTE,
+)
+
+
 def clear_regions(mesh):
-    names = (
-        REGION_ATTRIBUTE,
-        BORDER_ATTRIBUTE,
-        LOOP_ATTRIBUTE,
-        NO_SEAMS_MARK_ATTRIBUTE,
-    )
-    for name in names:
+    for name in REGION_ATTRIBUTES:
         attribute = mesh.attributes.get(name)
         if attribute is not None:
             mesh.attributes.remove(attribute)
+
+
+@functools.lru_cache(maxsize=CACHED_RESULT_COUNT)
+def _tree_folder(key):
+    return tempfile.TemporaryDirectory(prefix="uvgami-trees-")
 
 
 def segment_work(
@@ -111,6 +128,7 @@ def segment_work(
     *,
     fine_cut,
     material_seams,
+    segmentation_detail=1.0,
     preview_path=None,
 ):
     inputs = (
@@ -130,18 +148,25 @@ def segment_work(
             return regions if regions.fine_labels is not None else None
         return regions._replace(fine_labels=None)
 
-    return CachedTask(
-        (segment_job.__name__, inputs, kept, materials),
-        lambda: WorkerProcess(
+    key = task_key((segment_job.__name__, inputs, kept, materials))
+    trees = _tree_folder(key) if fine_cut and SUPPORTS_SEGMENTATION_TREES else None
+
+    def start():
+        return WorkerProcess(
             segment_job,
             *inputs,
             kept,
             fine_cut=fine_cut,
+            tree_folder=Path(trees.name) if trees else None,
+            segmentation_detail=segmentation_detail,
             material_indices=materials,
             preview_path=preview_path,
-        ),
-        from_cache=from_cache,
-    )
+        )
+
+    task = CachedTask((key, segmentation_detail), start, from_cache=from_cache)
+    # an active worker can outlast the cache entry on a multi-object selection
+    task.tree_folder = trees
+    return task
 
 
 # def split_region_work(mesh, segment_command, labels, seed, piece, step):

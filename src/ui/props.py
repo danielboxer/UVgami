@@ -7,7 +7,8 @@ from ..engines import ENGINES, active_engine, installed_engines
 from ..engines.optcuts.install import PROXY_MODE_DEFAULT
 from ..guides import SEAM_RESTRICTIONS_GROUP
 from ..utils.paths import get_addon_id
-from ..utils.ui import is_non_default, only_active
+from ..utils.ui import is_non_default, only_active, setting_group_and_name
+from ..utils.uvgami_tools import SUPPORTS_SEGMENTATION_DETAIL
 
 IconAndLabel = namedtuple("IconAndLabel", "icon label")
 
@@ -55,10 +56,23 @@ def unwrap_settings(props, objects):
         props
     )
     painted = any(SEAM_RESTRICTIONS_GROUP in obj.vertex_groups for obj in objects)
+    segmentation_icon, segmentation_label = SETTING_ICONS_AND_LABELS["split_regions"]
+    segmentation_label += " On" if props.split_regions else " Off"
+    if SUPPORTS_SEGMENTATION_DETAIL:
+        segmentation_label += f", Detail {props.segmentation_detail:.1f}×"
     return engine.active_settings(props) + only_active(
         (
             _priority_entry(props),
-            _setting_entry(props, "split_regions", supported=engine.supports_regions),
+            (
+                segmentation_icon,
+                segmentation_label,
+                "split_regions",
+                engine.supports_regions
+                and (
+                    is_non_default(props, "split_regions")
+                    or is_non_default(props, "segmentation_detail")
+                ),
+            ),
             _setting_entry(props, "import_uvs", supported=import_uvs_shown),
             (
                 *SETTING_ICONS_AND_LABELS[WEIGHTS_SETTING],
@@ -82,6 +96,27 @@ SETTING_VALUES = {
     "unwrap_timeout": lambda props: f"{props.unwrap_timeout} min",
     "proxy_mode": lambda props: props.proxy_mode.capitalize(),
 }
+
+
+def setting_with_value(props, path):
+    if path == WEIGHTS_SETTING:
+        return f"{SETTING_ICONS_AND_LABELS[path].label}: Painted"
+    group, name = setting_group_and_name(props, path)
+    label = (
+        group.bl_rna.properties[name].name
+        if "." in path
+        else SETTING_ICONS_AND_LABELS[path].label
+    )
+    value = getattr(group, name)
+    if path in SETTING_VALUES:
+        shown = SETTING_VALUES[path](props)
+    elif isinstance(value, bool):
+        shown = "On" if value else "Off"
+    else:
+        shown = bpy.types.UILayout.enum_item_name(group, name, value)
+    if path == "split_regions" and SUPPORTS_SEGMENTATION_DETAIL:
+        shown += f", Detail {props.segmentation_detail:.1f}×"
+    return f"{label}: {shown}"
 
 
 def describe_settings(props, settings):
@@ -130,6 +165,20 @@ def _engine_set(self, value):
     self["engine"] = value
 
 
+def _segmentation_detail_get(self):
+    if not SUPPORTS_SEGMENTATION_DETAIL:
+        return 1.0
+    return self.get("segmentation_detail", 1.0)
+
+
+def _segmentation_detail_set(self, value):
+    from ..ops.plan import change_segmentation_detail
+
+    detail = round(value, 1)
+    if detail != _segmentation_detail_get(self):
+        change_segmentation_detail(self, detail)
+
+
 UNWRAP_TIMEOUT_DEFAULT_MINUTES = 60
 
 
@@ -159,6 +208,18 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
         name="",
         description="Split each part into regions that are unwrapped separately",
         default=True,
+    )
+    segmentation_detail: bpy.props.FloatProperty(
+        name="Detail",
+        description="Each part is split into more regions at higher values",
+        min=0.5,
+        max=4.0,
+        default=1.0,
+        precision=1,
+        step=10,
+        options=set(),
+        get=_segmentation_detail_get,
+        set=_segmentation_detail_set,
     )
     import_uvs: bpy.props.BoolProperty(
         name="", description="Use the UV map on the mesh as input"

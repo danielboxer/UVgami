@@ -177,11 +177,13 @@ CACHED_RESULT_COUNT = 8
 _cached_results = OrderedDict()
 
 
+def task_key(inputs):
+    return hashlib.blake2b(pickle.dumps(inputs, pickle.HIGHEST_PROTOCOL)).digest()
+
+
 class CachedTask:
     def __init__(self, inputs, start, *, from_cache=None):
-        self._key = hashlib.blake2b(
-            pickle.dumps(inputs, pickle.HIGHEST_PROTOCOL)
-        ).digest()
+        self._key = task_key(inputs)
         cached = _cached_results.get(self._key)
         if cached is not None:
             value = pickle.loads(cached)

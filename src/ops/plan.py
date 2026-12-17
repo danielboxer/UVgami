@@ -32,6 +32,7 @@ from ..proxy import (
     proxy_trigger_faces,
 )
 from ..segmentation import (
+    REGION_ATTRIBUTES,
     clear_regions,
     no_seams_marks,
     segment_work,
@@ -112,12 +113,63 @@ class PlanTriangles:
         return Shape("TRIS", corners, None, color, FILL_NUDGE, None)
 
 
+RegionReset = namedtuple("RegionReset", "detail attributes")
+
+
+def region_snapshot(mesh, detail):
+    attributes = {}
+    for name in REGION_ATTRIBUTES:
+        attribute = mesh.attributes.get(name)
+        if attribute is not None:
+            dtype = numpy.int32 if attribute.data_type == "INT" else bool
+            values = numpy.empty(len(attribute.data), dtype=dtype)
+            attribute.data.foreach_get("value", values)
+            attributes[name] = (attribute.data_type, attribute.domain, values)
+    return RegionReset(detail, attributes)
+
+
+class PlanHistory:
+    def __init__(self):
+        self.done = []
+        self.undone = []
+        self.pending_reset = False
+
+    def record(self, state):
+        self.done.append(state)
+        excess = len(self.done) - bpy.context.preferences.edit.undo_steps
+        if excess > 0:
+            del self.done[:excess]
+        self.undone.clear()
+
+    def reset(self, mesh, detail):
+        if not self.pending_reset:
+            self.record(region_snapshot(mesh, detail))
+            clear_regions(mesh)
+            self.pending_reset = True
+
+    def step_reset(self, mesh, props, *, redo):
+        source, target = self.done, self.undone
+        if redo:
+            source, target = target, source
+        if not source or not isinstance(source[-1], RegionReset):
+            return False
+        target.append(region_snapshot(mesh, props.segmentation_detail))
+        state = source.pop()
+        props["segmentation_detail"] = state.detail
+        clear_regions(mesh)
+        for name, (data_type, domain, values) in state.attributes.items():
+            attribute = mesh.attributes.new(name, data_type, domain)
+            attribute.data.foreach_set("value", values)
+        return True
+
+
 class PlanRun:
     def __init__(self, obj, engine, props, *, interactive=False):
         mesh = obj.data
         self.obj = obj
         self.engine = engine
         self.props = props
+        self.history = PlanHistory()
         self.worker = None
         self.global_classify = None
         self.proxy_classify = None
@@ -232,6 +284,7 @@ class PlanRun:
                 tools_command(),
                 unset_mode,
                 fine_cut=True,
+                segmentation_detail=self.props.segmentation_detail,
                 material_seams=self.props.material_seams,
                 preview_path=self.preview_path,
             )
@@ -385,8 +438,7 @@ class PlanSession:
         self.picked = None
         self.hovered_loose_part = None
         self.hover_batches = {}
-        self.done = []
-        self.undone = []
+        self.history = PlanHistory()
         self._modes_changed()
 
     def _modes_changed(self):
@@ -589,7 +641,7 @@ class PlanSession:
     def click(self):
         if self.regions is None or not self.regions.has_hover():
             return False
-        self._record()
+        self.history.record(self._state())
         joined_before = self.regions.joined
         no_seams_before = self.no_seams
         self.regions.click()
@@ -615,7 +667,7 @@ class PlanSession:
         mirrored = numpy.unique(joined[partners[partners >= 0]])
         faces |= numpy.isin(joined, mirrored[mirrored > 0])
         marking = not self.no_seams[face]
-        self._record()
+        self.history.record(self._state())
         self.marks = self.marks.copy()
         self.marks[faces] = marking
         write_no_seams_marks(self.obj.data, self.marks)
@@ -639,7 +691,7 @@ class PlanSession:
         )
 
     def write_picked(self, name, value):
-        self._record()
+        self.history.record(self._state())
         values = self.overrides[name].copy()
         values[self._picked_faces()] = value
         self.overrides = {**self.overrides, name: values}
@@ -660,24 +712,20 @@ class PlanSession:
         regions = None if self.regions is None else self.regions.state()
         return PlanState(regions, self.overrides, self.marks)
 
-    def _record(self):
-        self.done.append(self._state())
-        excess = len(self.done) - bpy.context.preferences.edit.undo_steps
-        if excess > 0:
-            del self.done[:excess]
-        self.undone.clear()
-
     def undo(self):
-        return self._step(self.done, self.undone)
+        return self._step(self.history.done, self.history.undone)
 
     def redo(self):
-        return self._step(self.undone, self.done)
+        return self._step(self.history.undone, self.history.done)
 
     def _step(self, source, target):
         if not source:
             return False
         target.append(self._state())
-        state = source.pop()
+        self.restore(source.pop())
+        return True
+
+    def restore(self, state):
         if self.regions is not None:
             self.regions.restore(state.regions)
         self.overrides = state.overrides
@@ -685,7 +733,6 @@ class PlanSession:
         self.marks = state.marks
         write_no_seams_marks(self.obj.data, self.marks)
         self._modes_changed()
-        return True
 
     def draw_items(self):
         if self.fill_batches is None:
@@ -733,6 +780,17 @@ _session = None
 _mode = "REGIONS"
 _draw_handler = None
 _hud_handler = None
+
+
+def change_segmentation_detail(props, detail):
+    planned = _session or _run
+    if planned is not None:
+        planned.history.reset(planned.obj.data, props.segmentation_detail)
+    else:
+        for obj in bpy.context.selected_editable_objects:
+            if obj.type == "MESH" and obj.data.is_editable:
+                clear_regions(obj.data)
+    props["segmentation_detail"] = detail
 
 
 def _draw():
@@ -838,6 +896,8 @@ class UVGAMI_OT_plan(bpy.types.Operator):
     )
     bl_options = {"REGISTER", "UNDO"}
 
+    dragging_setting = False
+
     @classmethod
     def poll(cls, context):
         obj = context.active_object
@@ -889,10 +949,13 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         context.workspace.status_text_set(_draw_status)
         tag_redraw()
 
-    def _restart_run(self, context):
+    def _restart_run(self, context, *, history=None):
         _close_plan()
         try:
             self._start_run(context)
+            if history is not None:
+                history.pending_reset = False
+                _run.history = history
         except EngineError as error:
             self.report({"ERROR"}, str(error))
             return self._end(context, {"CANCELLED"})
@@ -903,8 +966,24 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             return self._end(context, {"CANCELLED"})
         if _run is None and _session is None:
             return self._end(context, {"FINISHED"})
+        props = context.scene.uvgami
+        history = (_session or _run).history
+        # blender's undo frees the mesh the session reads, including while regions load
+        if event.type == "Z" and event.value == "PRESS" and (event.ctrl or event.oskey):
+            if history.step_reset(self.obj.data, props, redo=event.shift):
+                return self._restart_run(context, history=history)
+            if _session is not None:
+                if _session.redo() if event.shift else _session.undo():
+                    tag_redraw()
+            return {"RUNNING_MODAL"}
+        # blender sends timers during a slider drag and a mouse move on release
+        if event.type != "TIMER":
+            self.dragging_setting = event.type == "LEFTMOUSE" and event.value == "PRESS"
+        if history.pending_reset:
+            if self.dragging_setting:
+                return {"PASS_THROUGH"}
+            return self._restart_run(context, history=history)
         if event.type == "TIMER":
-            props = context.scene.uvgami
             engine = active_engine(props.engine)
             if plan_run_inputs(self.obj, engine, props) != self.run_inputs:
                 return self._restart_run(context)
@@ -932,14 +1011,9 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         session = _session
         if session is None:
             return {"PASS_THROUGH"}
-        # blender's undo frees the mesh the session reads, so ctrl+z is caught over the sidebar too
-        if event.type == "Z" and event.value == "PRESS" and (event.ctrl or event.oskey):
-            if session.redo() if event.shift else session.undo():
-                tag_redraw()
-            return {"RUNNING_MODAL"}
         if event.type == "R" and event.value == "PRESS":
-            clear_regions(self.obj.data)
-            return self._restart_run(context)
+            history.reset(self.obj.data, props.segmentation_detail)
+            return self._restart_run(context, history=history)
         # blender's viewport region spans the whole area under an overlapping sidebar
         over_side_region = any(
             region.type != "WINDOW"
@@ -1033,6 +1107,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                 _session = PlanSession(
                     self.obj, run.engine, run.props, run.result(), _mode
                 )
+                _session.history = run.history
                 if _session.regions is not None:
                     run.start_loop_worker(_session.regions)
             finally:
