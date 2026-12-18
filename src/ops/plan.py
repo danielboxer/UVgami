@@ -610,9 +610,13 @@ class PlanSession:
         return hit
 
     def hover_regions(self, region, event):
-        hit = self._hovered_region_hit(region, event)
         if self.regions is None:
             return False
+        if self.regions.cycled_at is not None:
+            x, y = self.regions.cycled_at
+            if (event.mouse_x - x) ** 2 + (event.mouse_y - y) ** 2 <= 4**2:
+                return False
+        hit = self._hovered_region_hit(region, event)
         return self.regions.hover(region, hit)
 
     def hover_no_seams(self, region, event):
@@ -832,6 +836,7 @@ def _status_hints():
         hints.append(("Toggle No Seams", ["MOUSE_LMB"]))
     elif _session.regions is not None:
         hints.append(("Toggle Region", ["MOUSE_LMB"]))
+        hints.append(("Cycle Borders", ["EVENT_SHIFT", "MOUSE_LMB"]))
         if _session.marks_no_seams():
             hints.append(("Toggle No Seams", ["EVENT_CTRL", "MOUSE_LMB"]))
     return [
@@ -1039,6 +1044,10 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                 return {"PASS_THROUGH"}
             session.pick(session.hovered_loose_part)
             bpy.ops.wm.call_panel(name="UVGAMI_PT_plan_part", keep_open=True)
+            return {"RUNNING_MODAL"}
+        if _mode == "REGIONS" and event.shift and session.regions is not None:
+            session.regions.cycle_border(context.region, event)
+            tag_redraw()
             return {"RUNNING_MODAL"}
         toggles_no_seams = _mode == "NO_SEAMS" or (
             event.ctrl and session.marks_no_seams()

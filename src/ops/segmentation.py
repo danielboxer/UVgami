@@ -51,7 +51,14 @@ RegionState = namedtuple("RegionState", "fine on loop_edges")
 def closest_points_on_segments(starts, ends, point):
     directions = ends - starts
     along = ((point - starts) * directions).sum(axis=1)
-    along = numpy.clip(along / (directions**2).sum(axis=1), 0, 1)
+    squared = (directions**2).sum(axis=1)
+    along = numpy.clip(
+        numpy.divide(
+            along, squared, out=numpy.zeros_like(along, dtype=float), where=squared > 0
+        ),
+        0,
+        1,
+    )
     return starts + along[:, None] * directions
 
 
@@ -95,6 +102,7 @@ class RegionEditor:
             else numpy.full(len(totals), -1, dtype=numpy.int64)
         )
         self.face_pairs = geometry.face_pairs
+        self.cycled_at = None
         self.loop_edges = set()
         if segments.hand_edited:
             self.loop_edges = set(map(tuple, stored_loop_edges(mesh).tolist()))
@@ -223,6 +231,34 @@ class RegionEditor:
         low, high = sorted((int(vertices[index]), int(following[index])))
         return self.regions_of_part[self.joined[face]], low, high
 
+    def cycle_border(self, region, event):
+        pointer = numpy.array([event.mouse_x - region.x, event.mouse_y - region.y])
+        projection = numpy.array(region.data.perspective_matrix @ self.obj.matrix_world)
+        candidates = []
+        for pair, edges in self.borders.items():
+            if pair[0] in self.hidden_regions:
+                continue
+            clip = self.positions[edges] @ projection[:, :3].T + projection[:, 3]
+            clip = clip[(clip[:, :, 3] > 0).all(axis=1)]
+            if not len(clip):
+                continue
+            projected = clip[:, :, :3] / clip[:, :, 3:]
+            pixels = (projected[:, :, :2] + 1) * [region.width / 2, region.height / 2]
+            closest = closest_points_on_segments(pixels[:, 0], pixels[:, 1], pointer)
+            distances = numpy.linalg.norm(closest - pointer, axis=1)
+            index = distances.argmin()
+            if distances[index] <= BORDER_FIRST_PIXELS:
+                candidates.append(
+                    (round(distances[index]), projected[index, :, 2].mean(), pair)
+                )
+        if candidates:
+            pairs = [pair for _, _, pair in sorted(candidates)]
+            index = pairs.index(self.hovered) + 1 if self.hovered in pairs else 0
+            self.hover(region, None)
+            self.hovered = pairs[index % len(pairs)]
+            self.hovered_borders = self._clicked_borders(self.hovered)
+            self.cycled_at = event.mouse_x, event.mouse_y
+
     def _hover_loop_under(self, face, point):
         edge = self._edge_near(face, point)
         if edge not in self.loop_candidates:
@@ -231,6 +267,7 @@ class RegionEditor:
         self.hovered_loops = self.loop_candidates[edge]
 
     def hover(self, region, hit):
+        self.cycled_at = None
         hovered_before, loops_before = self.hovered, self.hovered_loops
         part_before = self.hovered_part
         self.hovered, self.hovered_part = None, None
@@ -495,6 +532,7 @@ class RegionEditor:
         self.on = on_pairs_with_edges(self.borders, on_edges)
 
     def _changed(self):
+        self.cycled_at = None
         self.hovered = None
         self.hovered_borders = frozenset()
         self.hovered_loop_key = None
