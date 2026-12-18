@@ -1,3 +1,4 @@
+import math
 from collections import namedtuple
 
 import bpy
@@ -429,6 +430,14 @@ class PlanSession:
             self.regions = RegionEditor(
                 obj, segments, partners, geometry=result.geometry
             )
+            if partners:
+                axis = "XYZ".index(self.symmetry.axis)
+                self.regions.sides[:] = numpy.sign(
+                    positions[:, axis] - self.symmetry.center[axis]
+                )
+                self.regions.sides[
+                    self.regions.vertex_partners == numpy.arange(len(positions))
+                ] = 0
         self.bvh = result.bvh
 
         self.marks = no_seams_marks(mesh)
@@ -448,6 +457,9 @@ class PlanSession:
         self._regions_changed()
 
     def set_plan_mode(self, plan_mode):
+        if self.regions is not None:
+            self.regions.anchors.clear()
+            self.regions.preview = None
         self.plan_mode = plan_mode
         self.hover_mode = plan_mode
         self._regions_changed()
@@ -617,6 +629,9 @@ class PlanSession:
             if (event.mouse_x - x) ** 2 + (event.mouse_y - y) ** 2 <= 4**2:
                 return False
         hit = self._hovered_region_hit(region, event)
+        if self.plan_mode == "DRAW":
+            self.regions.hover_draw(region, hit)
+            return True
         return self.regions.hover(region, hit)
 
     def hover_no_seams(self, region, event):
@@ -643,12 +658,25 @@ class PlanSession:
             self.regions.hover(region, None)
 
     def click(self):
-        if self.regions is None or not self.regions.has_hover():
+        if self.regions is None:
+            return False
+        if self.plan_mode == "DRAW":
+            stroke = self.regions.preview
+            if stroke is None:
+                return False
+            if not stroke.finished:
+                self.regions.anchors.append(stroke)
+                self.regions.preview = None
+                return True
+        elif not self.regions.has_hover():
             return False
         self.history.record(self._state())
         joined_before = self.regions.joined
         no_seams_before = self.no_seams
-        self.regions.click()
+        if self.plan_mode == "DRAW":
+            self.regions.connect_borders(stroke.edges)
+        else:
+            self.regions.click()
         self._unmark_split_pieces(joined_before, no_seams_before)
         self._regions_changed()
         return True
@@ -759,7 +787,7 @@ class PlanSession:
                 shape = self.triangles.fill(faces, HOVERED_PART_COLOR)
                 self.region_hover_batches[region] = (shape, shape_batch(shape))
             items.append(self.region_hover_batches[region])
-        if self.regions is not None and self.hover_mode == "REGIONS":
+        if self.regions is not None and self.hover_mode in ("REGIONS", "DRAW"):
             items.extend(self.regions.draw_items())
         elif self.regions is not None and self.hover_mode == "NO_SEAMS":
             items.extend(self.regions.on_border_items())
@@ -772,12 +800,12 @@ class PlanSession:
 
 
 PLAN_MODES = (
-    ("REGIONS", "Edit Regions", "regions", 1),
-    ("NO_SEAMS", "Mark No Seams", "no-seams", 2),
-    ("PARTS", "Edit Parts", "edit-parts", 3),
+    ("REGIONS", "Pick Regions", "regions", "P"),
+    ("DRAW", "Draw Regions", "draw-regions", "D"),
+    ("NO_SEAMS", "Mark No Seams", "no-seams", "N"),
+    ("PARTS", "Edit Parts", "edit-parts", "E"),
 )
 HUD_TITLE = "Plan"
-DIGIT_KEYS = ("ZERO", "ONE", "TWO", "THREE")
 
 _run = None
 _session = None
@@ -800,7 +828,7 @@ def change_segmentation_detail(props, detail):
 def _draw():
     if _session is not None:
         draw_batches(_session.draw_items())
-    elif _run is not None and _mode == "REGIONS" and _run.preview_shapes:
+    elif _run is not None and _mode in ("REGIONS", "DRAW") and _run.preview_shapes:
         if _run.preview_batches is None:
             _run.preview_batches = [
                 (shape, shape_batch(shape)) for shape in _run.preview_shapes
@@ -817,15 +845,14 @@ def _plan_modes():
 
 def _hud_buttons():
     return [
-        HudButton(mode, str(digit), label, icon)
-        for mode, label, icon, digit in _plan_modes()
+        HudButton(mode, key, label, icon) for mode, label, icon, key in _plan_modes()
     ]
 
 
 def _status_hints():
     switch = (
         "Switch Mode",
-        [f"EVENT_{DIGIT_KEYS[digit]}KEY" for _, _, _, digit in _plan_modes()],
+        [f"EVENT_{key}" for _, _, _, key in _plan_modes()],
     )
     if _session is None:
         return [switch, ("Cancel", ["EVENT_ESC"])]
@@ -833,12 +860,15 @@ def _status_hints():
     if _mode == "PARTS":
         hints.append(("Part Settings", ["MOUSE_LMB"]))
     elif _mode == "NO_SEAMS":
-        hints.append(("Toggle No Seams", ["MOUSE_LMB"]))
+        hints.append(("Mark No Seams", ["MOUSE_LMB"]))
+    elif _mode == "DRAW":
+        hints.append(("Draw Region", ["MOUSE_LMB"]))
+        hints.append(("Cancel Draw", ["MOUSE_RMB"]))
     elif _session.regions is not None:
-        hints.append(("Toggle Region", ["MOUSE_LMB"]))
+        hints.append(("Pick Region", ["MOUSE_LMB"]))
         hints.append(("Cycle Borders", ["EVENT_SHIFT", "MOUSE_LMB"]))
         if _session.marks_no_seams():
-            hints.append(("Toggle No Seams", ["EVENT_CTRL", "MOUSE_LMB"]))
+            hints.append(("Mark No Seams", ["EVENT_CTRL", "MOUSE_LMB"]))
     return [
         *hints,
         switch,
@@ -856,13 +886,15 @@ def _hud_lines():
     if _session is not None:
         return _session.lines
     if _run.engine.splits_regions(_run.props):
-        if _mode == "REGIONS" and _run.preview_shapes:
+        if _mode in ("REGIONS", "DRAW") and _run.preview_shapes:
             return ["Preparing region editing", ""]
         return ["Loading regions", ""]
     return ["Loading"]
 
 
 def _draw_hud():
+    if _session is not None and _session.regions is not None and _mode == "DRAW":
+        _session.regions.draw_stroke_markers(bpy.context)
     progress = _run.region_progress if _run is not None else None
     draw_hud(bpy.context, HUD_TITLE, _hud_lines(), _hud_buttons(), _mode, progress)
 
@@ -902,6 +934,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     dragging_setting = False
+    draw_press = None
 
     @classmethod
     def poll(cls, context):
@@ -973,6 +1006,26 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             return self._end(context, {"FINISHED"})
         props = context.scene.uvgami
         history = (_session or _run).history
+        editor = _session.regions if _session is not None else None
+        draw_press = self.draw_press
+        if event.type == "LEFTMOUSE":
+            self.draw_press = None
+        if editor is not None and _mode == "DRAW" and event.value == "PRESS":
+            if event.type in ("ESC", "RIGHTMOUSE") and (
+                editor.anchors or event.type == "RIGHTMOUSE"
+            ):
+                self.draw_press = None
+                editor.anchors.clear()
+                editor.preview = None
+                tag_redraw()
+                return {"RUNNING_MODAL"}
+            if editor.anchors and event.type == "Z" and (event.ctrl or event.oskey):
+                if not event.shift:
+                    self.draw_press = None
+                    editor.anchors.pop()
+                    editor.preview = None
+                    tag_redraw()
+                return {"RUNNING_MODAL"}
         # blender's undo frees the mesh the session reads, including while regions load
         if event.type == "Z" and event.value == "PRESS" and (event.ctrl or event.oskey):
             if history.step_reset(self.obj.data, props, redo=event.shift):
@@ -1000,7 +1053,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             return {"PASS_THROUGH"}
         if event.type in ("ESC", "RET") and event.value == "PRESS":
             return self._end(context, {"FINISHED"})
-        keyed_modes = {DIGIT_KEYS[digit]: mode for mode, _, _, digit in _plan_modes()}
+        keyed_modes = {key: mode for mode, _, _, key in _plan_modes()}
         if event.type in keyed_modes and event.value == "PRESS":
             return self._switch_mode(context, event, keyed_modes[event.type])
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
@@ -1037,7 +1090,15 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         ):
             self._hover(context, event, ctrl_held=event.value == "PRESS")
             return {"PASS_THROUGH"}
-        if event.type != "LEFTMOUSE" or event.value != "PRESS":
+        if event.type != "LEFTMOUSE":
+            return {"PASS_THROUGH"}
+        if event.value == "RELEASE" and draw_press is not None:
+            if _mode != "DRAW" or editor is None or not editor.anchors:
+                return {"PASS_THROUGH"}
+            distance = math.dist(draw_press, (event.mouse_x, event.mouse_y))
+            if distance <= context.preferences.inputs.drag_threshold_mouse:
+                return {"RUNNING_MODAL"}
+        elif event.value != "PRESS":
             return {"PASS_THROUGH"}
         if _mode == "PARTS":
             if session.hovered_loose_part is None:
@@ -1045,16 +1106,20 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             session.pick(session.hovered_loose_part)
             bpy.ops.wm.call_panel(name="UVGAMI_PT_plan_part", keep_open=True)
             return {"RUNNING_MODAL"}
-        if _mode == "REGIONS" and event.shift and session.regions is not None:
-            session.regions.cycle_border(context.region, event)
+        if _mode == "DRAW":
+            self._hover(context, event, ctrl_held=False)
+        if _mode == "REGIONS" and event.shift and editor is not None:
+            editor.cycle_border(context.region, event)
             tag_redraw()
             return {"RUNNING_MODAL"}
         toggles_no_seams = _mode == "NO_SEAMS" or (
-            event.ctrl and session.marks_no_seams()
+            _mode == "REGIONS" and event.ctrl and session.marks_no_seams()
         )
         if toggles_no_seams:
             return self._toggle_no_seams(session)
         handled = session.click()
+        if _mode == "DRAW" and event.value == "PRESS" and handled and editor.anchors:
+            self.draw_press = (event.mouse_x, event.mouse_y)
         tag_redraw()
         return {"RUNNING_MODAL"} if handled else {"PASS_THROUGH"}
 
@@ -1073,6 +1138,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
             _session.set_hover_mode(hover_mode, context.region)
         hover = {
             "REGIONS": _session.hover_regions,
+            "DRAW": _session.hover_regions,
             "NO_SEAMS": _session.hover_no_seams,
             "PARTS": _session.hover_part,
         }[hover_mode]

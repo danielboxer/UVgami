@@ -15,6 +15,7 @@ from ..no_bpy.edge_loops import (
 from ..no_bpy.mesh import (
     faces_from_arrays,
     find_root,
+    lowest_index_part_labels,
     undirected_edge_keys,
 )
 from ..no_bpy.segmentation import (
@@ -28,7 +29,7 @@ from ..no_bpy.segmentation import (
 )
 from ..no_bpy.symmetry import face_partners, region_partners
 from ..no_bpy.worker import WorkerProcess
-from ..segmentation import stored_loop_edges, write_regions
+from ..segmentation import OPEN_SEAM_ATTRIBUTE, stored_loop_edges, write_regions
 from ..utils.mesh import (
     edge_vertex_pairs,
     mesh_arrays,
@@ -38,6 +39,7 @@ from .plan_drawing import (
     LINE_NUDGE,
     LINE_WIDTH,
     Shape,
+    draw_rounded_box,
     shape_batch,
 )
 
@@ -45,7 +47,8 @@ LoopCandidate = namedtuple("LoopCandidate", "relabeled_faces vertices edges shap
 NO_LOOPS = ()
 DrawnLoops = namedtuple("DrawnLoops", "edges loop_of_edge loops shape")
 NearestDrawnLoop = namedtuple("NearestDrawnLoop", "index closest distance")
-RegionState = namedtuple("RegionState", "fine on loop_edges")
+RegionState = namedtuple("RegionState", "fine on loop_edges seams")
+Stroke = namedtuple("Stroke", "path parts edges finished")
 
 
 def closest_points_on_segments(starts, ends, point):
@@ -96,16 +99,23 @@ class RegionEditor:
         self.face_corners = geometry.faces
         self.vertex_partners = numpy.full(len(self.positions), -1, dtype=numpy.int64)
         self.vertex_partners[list(partners)] = list(partners.values())
+        self.sides = numpy.zeros(len(self.positions), dtype=numpy.int8)
+        self.anchors = []
+        self.cycled_at = None
+        self.preview = None
+        self.seams = set()
         self.face_partners = (
             face_partners(corners, totals, self.vertex_partners)
             if partners
             else numpy.full(len(totals), -1, dtype=numpy.int64)
         )
         self.face_pairs = geometry.face_pairs
-        self.cycled_at = None
         self.loop_edges = set()
         if segments.hand_edited:
             self.loop_edges = set(map(tuple, stored_loop_edges(mesh).tolist()))
+            self.seams = set(
+                map(tuple, stored_loop_edges(mesh, OPEN_SEAM_ATTRIBUTE).tolist())
+            )
         self.edge_order = geometry.edge_order
         self.sorted_edge_keys = geometry.sorted_edge_keys
 
@@ -152,6 +162,7 @@ class RegionEditor:
         self.border_batches = {}
 
     def _join_parts(self):
+        self.connection_edges = {}
         self.joined, self.part_count = joined_labels(self.fine, self.borders, self.on)
         part_of_region = numpy.zeros(int(self.fine.max()) + 1, dtype=numpy.int64)
         part_of_region[self.fine] = self.joined
@@ -187,13 +198,19 @@ class RegionEditor:
         return region != 0 and region not in self.hidden_regions
 
     def state(self):
-        return RegionState(self.fine, frozenset(self.on), frozenset(self.loop_edges))
+        return RegionState(
+            self.fine,
+            frozenset(self.on),
+            frozenset(self.loop_edges),
+            frozenset(self.seams),
+        )
 
     def restore(self, state):
         if self.fine is not state.fine:
             self._set_fine(state.fine)
         self.on = set(state.on)
         self.loop_edges = set(state.loop_edges)
+        self.seams = set(state.seams)
         self._changed()
 
     def has_hover(self):
@@ -258,6 +275,109 @@ class RegionEditor:
             self.hovered = pairs[index % len(pairs)]
             self.hovered_borders = self._clicked_borders(self.hovered)
             self.cycled_at = event.mouse_x, event.mouse_y
+
+    def hover_draw(self, region, hit):
+        previous = self.preview
+        self.preview = None
+        if hit is None:
+            return
+        part = self.joined[hit.face]
+        loops = self.part_loops
+        if part not in self.connection_edges:
+            area = loops.region(self.regions_of_part[part])
+            edges = area.vertices[area.edges]
+            plane = (self.vertex_partners[edges] == edges).all(axis=1)
+            boundary = edges[(numpy.asarray(area.edge_second_faces) < 0) | plane]
+            if self.seams:
+                seams = numpy.array(sorted(self.seams))
+                boundary = numpy.vstack(
+                    (boundary, seams[numpy.isin(seams, area.vertices).all(axis=1)])
+                )
+            self.connection_edges[part] = boundary
+        edges = self.connection_edges[part]
+        vertices = self.face_corners[hit.face]
+        if len(edges):
+            closest = closest_points_on_segments(
+                self.positions[edges[:, 0]], self.positions[edges[:, 1]], hit.point
+            )
+            index = numpy.linalg.norm(closest - hit.point, axis=1).argmin()
+            if (
+                self._pixels_apart(region, hit.point, closest[index])
+                <= BORDER_PICK_PIXELS
+            ):
+                vertices = edges[index]
+        vertex = int(
+            vertices[
+                numpy.linalg.norm(
+                    self.positions[list(vertices)] - hit.point, axis=1
+                ).argmin()
+            ]
+        )
+        start = loops.vertex_corner_starts[vertex]
+        faces = loops.vertex_faces[start : start + loops.vertex_corner_counts[vertex]]
+        parts = set(self.joined[faces].tolist()) - {0}
+        if not self.anchors:
+            self.preview = Stroke([vertex], parts, set(), False)
+            return
+        anchor = self.anchors[-1]
+        if (
+            previous is not None
+            and previous.path[0] == anchor.path[0]
+            and vertex == previous.path[-1]
+            and previous.parts <= parts
+        ):
+            self.preview = previous
+            return
+        for common in sorted(anchor.parts & parts):
+            self.preview = self.stroke(common, anchor.path, vertex)
+            if self.preview is not None:
+                break
+
+    def stroke(self, part, path, goal):
+        area = self.part_loops.region(self.regions_of_part[part])
+        connection = self.part_loops.edge_loops.connect_path(
+            area, path, goal, self.seams, self.sides
+        )
+        if connection is None:
+            return None
+        path, start, end = connection
+        edges = {tuple(sorted(edge)) for edge in zip(path, path[1:])}
+        finished = path[0] == goal or (start and end)
+        mirror = self.vertex_partners[path]
+        if (mirror >= 0).all():
+            keys = undirected_edge_keys(mirror[:-1], mirror[1:])
+            if numpy.isin(keys, self.sorted_edge_keys).all():
+                mirrored = {
+                    tuple(sorted(edge))
+                    for edge in zip(mirror.tolist(), mirror[1:].tolist())
+                }
+                joins_start = mirror[0] == path[0]
+                joins_end = mirror[-1] == goal
+                if mirrored - edges and (start or joins_start) and (end or joins_end):
+                    finished = True
+                if joins_end and not joins_start and not start:
+                    path.reverse()
+                edges.update(mirrored)
+        return Stroke(path, {part}, edges, finished)
+
+    def connect_borders(self, edges):
+        first, second, shared = self.face_pairs
+        inside = self.joined[first] == self.joined[second]
+        blocked = numpy.array(sorted(self.seams | edges), dtype=numpy.int64)
+        cuts = inside & numpy.isin(
+            undirected_edge_keys(*shared.T), undirected_edge_keys(*blocked.T)
+        )
+        open_pairs = inside & ~cuts
+        components = lowest_index_part_labels(
+            len(self.fine), numpy.column_stack((first[open_pairs], second[open_pairs]))
+        )
+        separated = components[first] != components[second]
+        self.seams = set(map(tuple, shared[cuts & ~separated].tolist()))
+        borders = shared[cuts & separated]
+        if len(borders):
+            fine = nested_fine_labels(components + 1, self.fine)
+            self._apply_split(fine, borders)
+        self._changed()
 
     def _hover_loop_under(self, face, point):
         edge = self._edge_near(face, point)
@@ -434,7 +554,6 @@ class RegionEditor:
         self._changed()
 
     def _split_along(self, candidate):
-        on_edges = pair_edges(self.borders, self.on) + candidate.edges.tolist()
         fine = self.fine.copy()
         far_side = numpy.zeros(len(fine), dtype=bool)
         far_side[candidate.relabeled_faces] = True
@@ -442,10 +561,14 @@ class RegionEditor:
         new_labels = numpy.arange(len(split_regions)) + int(fine.max()) + 1
         relabeled = far_side & numpy.isin(fine, split_regions)
         fine[relabeled] = new_labels[numpy.searchsorted(split_regions, fine[relabeled])]
-        self.loop_edges.update(map(tuple, candidate.edges.tolist()))
+        self._apply_split(fine, candidate.edges)
+        self._join_parts()
+
+    def _apply_split(self, fine, edges):
+        on_edges = pair_edges(self.borders, self.on) + edges.tolist()
+        self.loop_edges.update(map(tuple, edges.tolist()))
         self._set_fine(fine)
         self.on = on_pairs_with_edges(self.borders, on_edges)
-        self._join_parts()
 
     def _is_loop_border(self, pair):
         return set(map(tuple, self.borders[pair].tolist())) <= self.loop_edges
@@ -533,6 +656,8 @@ class RegionEditor:
 
     def _changed(self):
         self.cycled_at = None
+        self.anchors.clear()
+        self.preview = None
         self.hovered = None
         self.hovered_borders = frozenset()
         self.hovered_loop_key = None
@@ -558,6 +683,7 @@ class RegionEditor:
             self.fine,
             self._edge_flags(pair_edges(self.borders, self.on)),
             self._edge_flags(sorted(self.loop_edges)),
+            seam_flags=self._edge_flags(sorted(self.seams)),
         )
 
     def on_border_items(self):
@@ -567,6 +693,11 @@ class RegionEditor:
 
     def _border_items(self, pairs):
         items = []
+        if self.seams:
+            shape = self._line_shape(
+                numpy.array(sorted(self.seams)), BORDER_COLOR, LINE_WIDTH
+            )
+            items.append((shape, shape_batch(shape)))
         for pair in pairs:
             if pair[0] in self.hidden_regions:
                 continue
@@ -588,8 +719,37 @@ class RegionEditor:
             )
         return items
 
+    @property
+    def active_stroke(self):
+        return self.preview or (self.anchors[-1] if self.anchors else None)
+
+    def draw_stroke_markers(self, context):
+        stroke = self.active_stroke
+        if stroke is None:
+            return
+        scale = context.preferences.system.ui_scale
+        for vertex in (stroke.path[0], stroke.path[-1]):
+            point = location_3d_to_region_2d(
+                context.region,
+                context.region_data,
+                Vector(self._world(self.positions[vertex])),
+            )
+            if point is None:
+                continue
+            x, y = point
+            radius = 9 * scale / 2
+            draw_rounded_box(
+                x - radius, y - radius, x + radius, y + radius, (0,) * 4, HOVER_COLOR
+            )
+
     def draw_items(self):
         items = self._border_items(self.border_shapes)
+        stroke = self.active_stroke
+        if stroke is not None and stroke.edges:
+            shape = self._line_shape(
+                numpy.array(sorted(stroke.edges)), HOVER_COLOR, LINE_WIDTH
+            )
+            items.append((shape._replace(on_top=True), shape_batch(shape)))
         drawn = self.drawn_loops.get(self.hovered_part)
         if drawn is not None and len(drawn.shape.positions):
             if self.hovered_part not in self.drawn_loop_batches:

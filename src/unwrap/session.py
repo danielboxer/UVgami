@@ -576,16 +576,20 @@ class SessionBuilder:
         symmetry, segmentation = mirror_segmentation(
             mesh_arrays(obj.data), segmentation, symmetry
         )
+        border_edges = segmentation.border_edges
+        if segmentation.hand_edited:
+            from ..segmentation import OPEN_SEAM_ATTRIBUTE, stored_loop_edges
+
+            seams = stored_loop_edges(obj.data, OPEN_SEAM_ATTRIBUTE)
+            border_edges = sorted(set(border_edges).union(map(tuple, seams.tolist())))
         has_proxy_parts = self.inputs[obj].proxy_parts is not None
         if has_proxy_parts and self.engine.classifies_for_proxy_alone(manager.props):
-            return self._start_classifying(
-                obj, symmetry, border_edges=segmentation.border_edges
-            )
+            return self._start_classifying(obj, symmetry, border_edges=border_edges)
         return self._start_preseed(
             obj,
             symmetry,
             surface_modes=segmentation.surface_modes,
-            border_edges=segmentation.border_edges,
+            border_edges=border_edges,
         )
 
     def _start_preseed(self, obj, symmetry, surface_modes=None, border_edges=()):

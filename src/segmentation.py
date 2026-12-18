@@ -37,6 +37,7 @@ REGION_ATTRIBUTE = "uvgami_region"
 BORDER_ATTRIBUTE = "uvgami_region_border"
 # the edges of loops Edit Regions split a fine region along
 LOOP_ATTRIBUTE = "uvgami_region_loop"
+OPEN_SEAM_ATTRIBUTE = "uvgami_region_open_seam"
 # faces marked in Plan, a region is No Seams only when all its faces are marked
 NO_SEAMS_MARK_ATTRIBUTE = "uvgami_no_seams"
 
@@ -59,8 +60,8 @@ def stored_regions(mesh):
     )
 
 
-def stored_loop_edges(mesh):
-    loops = mesh.attributes.get(LOOP_ATTRIBUTE)
+def stored_loop_edges(mesh, attribute=LOOP_ATTRIBUTE):
+    loops = mesh.attributes.get(attribute)
     if loops is None:
         return numpy.zeros((0, 2), dtype=numpy.int64)
     flags = numpy.zeros(len(mesh.edges), dtype=bool)
@@ -68,7 +69,7 @@ def stored_loop_edges(mesh):
     return numpy.sort(edge_vertex_pairs(mesh)[flags], axis=1)
 
 
-def write_regions(mesh, fine_labels, border_flags, loop_flags):
+def write_regions(mesh, fine_labels, border_flags, loop_flags, *, seam_flags=None):
     regions = mesh.attributes.get(REGION_ATTRIBUTE) or mesh.attributes.new(
         REGION_ATTRIBUTE, "INT", "FACE"
     )
@@ -81,6 +82,12 @@ def write_regions(mesh, fine_labels, border_flags, loop_flags):
         LOOP_ATTRIBUTE, "BOOLEAN", "EDGE"
     )
     loops.data.foreach_set("value", loop_flags)
+    seams = mesh.attributes.get(OPEN_SEAM_ATTRIBUTE)
+    if seam_flags is not None and seam_flags.any():
+        seams = seams or mesh.attributes.new(OPEN_SEAM_ATTRIBUTE, "BOOLEAN", "EDGE")
+        seams.data.foreach_set("value", seam_flags)
+    elif seams is not None:
+        mesh.attributes.remove(seams)
 
 
 def no_seams_marks(mesh):
@@ -104,6 +111,7 @@ REGION_ATTRIBUTES = (
     REGION_ATTRIBUTE,
     BORDER_ATTRIBUTE,
     LOOP_ATTRIBUTE,
+    OPEN_SEAM_ATTRIBUTE,
     NO_SEAMS_MARK_ATTRIBUTE,
 )
 

@@ -1,3 +1,4 @@
+import heapq
 import itertools
 import math
 from array import array
@@ -17,6 +18,7 @@ from .mesh import (
 SliceCorners = namedtuple("SliceCorners", "offsets vertices edges")
 Strip = namedtuple("Strip", "faces crossed_edges")
 Slice = namedtuple("Slice", "strip plane_distances length")
+Connection = namedtuple("Connection", "path starts_on_border ends_on_border")
 
 
 def _unit(vector):
@@ -152,6 +154,80 @@ class EdgeLoops:
             if self._target[entry] == head:
                 return entry
         raise ValueError(f"no edge between vertices {tail} and {head}")
+
+    @cached_property
+    def path_positions(self):
+        return self.positions.tolist()
+
+    def connect_path(self, region, path, goal, seams, sides):
+        start = path[-1]
+        used = set(path)
+        if start == goal or (goal in used and goal != path[0]):
+            return None
+        if tuple(sorted((start, goal))) in seams:
+            return None
+        side = next((sides[v] for v in path if sides[v]), sides[goal])
+        if side * sides[goal] < 0:
+            return None
+        seam_vertices = {vertex for edge in seams for vertex in edge}
+
+        def on_border(vertex):
+            return not region.interior[vertex] or vertex in seam_vertices
+
+        points = self.path_positions
+        destination = points[goal]
+        queue = [(0, 0, start, -1)]
+        best = {}
+        previous = {}
+        while queue:
+            _, cost, vertex, entry = heapq.heappop(queue)
+            if entry >= 0 and cost > best[entry]:
+                continue
+            if vertex == goal:
+                segment = []
+                while entry >= 0:
+                    segment.append(vertex)
+                    vertex, entry = previous[entry]
+                return Connection(
+                    path + segment[::-1], on_border(path[0]), on_border(goal)
+                )
+            incoming = previous[entry][0] if entry >= 0 else None
+            if incoming is None and len(path) > 1:
+                incoming = path[-2]
+            point = points[vertex]
+            approach = math.dist(point, points[incoming]) if incoming is not None else 0
+            for step in range(self._start[vertex], self._start[vertex + 1]):
+                other = self._target[step]
+                if other == incoming or (
+                    other != goal
+                    and (other in used or on_border(other) or sides[other] != side)
+                ):
+                    continue
+                if not region.interior[vertex] and not region.interior[other]:
+                    key = self._edge_keys[self._entry_edges[step]]
+                    keys = region.sorted_pair_edge_keys
+                    index = numpy.searchsorted(keys, key)
+                    if index == len(keys) or keys[index] != key:
+                        continue
+                end = points[other]
+                distance = math.dist(point, end)
+                candidate = cost + distance
+                lowest = best.get(step, math.inf)
+                if candidate >= lowest:
+                    continue
+                if approach and distance:
+                    # the cosine rule gives the turn penalty from the three lengths
+                    chord = math.dist(points[incoming], end)
+                    candidate += ((approach + distance) ** 2 - chord**2) / (
+                        2 * max(approach, distance)
+                    )
+                if candidate >= lowest:
+                    continue
+                best[step] = candidate
+                previous[step] = vertex, entry
+                estimate = candidate + math.dist(end, destination)
+                heapq.heappush(queue, (estimate, candidate, other, step))
+        return None
 
     def _quad_walk(self, allowed, tail, entry, walked):
         head = self._target[entry]

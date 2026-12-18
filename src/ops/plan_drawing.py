@@ -234,7 +234,7 @@ def hud_button_at(layout, buttons, x, y):
     return buttons[int((layout.buttons_top - y) / layout.unit)]
 
 
-def _draw_rounded_box(left, bottom, right, top, radii, color):
+def draw_rounded_box(left, bottom, right, top, radii, color):
     top_right, top_left, bottom_left, bottom_right = radii
     corners = (
         (right - top_right, top - top_right, top_right),
@@ -296,7 +296,7 @@ def draw_hud(context, title, lines, buttons, active_mode, progress):
     left, right, top = layout.left, layout.right, layout.top
     outline = preferences.system.pixel_size
     radius = theme.panel_roundness * unit / 2
-    _draw_rounded_box(
+    draw_rounded_box(
         left - outline,
         layout.bottom - outline,
         right + outline,
@@ -304,7 +304,7 @@ def draw_hud(context, title, lines, buttons, active_mode, progress):
         (radius + outline,) * 4,
         theme.panel_outline,
     )
-    _draw_rounded_box(left, layout.bottom, right, top, (radius,) * 4, theme.panel_back)
+    draw_rounded_box(left, layout.bottom, right, top, (radius,) * 4, theme.panel_back)
 
     blf.size(FONT, style.widget.points * scale)
     text_offset = (unit - blf.dimensions(FONT, "X")[1]) / 2
@@ -318,7 +318,7 @@ def draw_hud(context, title, lines, buttons, active_mode, progress):
     def draw_box(box_bottom, box_top):
         box = theme.wcol_box
         box_radius = box.roundness * unit / 2
-        _draw_rounded_box(
+        draw_rounded_box(
             buttons_left,
             box_bottom,
             buttons_right,
@@ -327,7 +327,7 @@ def draw_hud(context, title, lines, buttons, active_mode, progress):
             box.outline,
         )
         for color in (theme.panel_back, box.inner):
-            _draw_rounded_box(
+            draw_rounded_box(
                 buttons_left + outline,
                 box_bottom + outline,
                 buttons_right - outline,
@@ -367,7 +367,7 @@ def draw_hud(context, title, lines, buttons, active_mode, progress):
         button_bottom = button_top - unit
         active = button.mode == active_mode
         if active:
-            _draw_rounded_box(
+            draw_rounded_box(
                 buttons_left + box_padding,
                 button_bottom,
                 buttons_right - box_padding,
