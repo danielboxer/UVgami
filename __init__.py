@@ -20,6 +20,7 @@ import bpy
 from .src.engines import ENGINES
 from .src.ops.fix_tools import (
     UVGAMI_OT_combine_islands,
+    UVGAMI_OT_quadrify,
     UVGAMI_OT_relax_area,
     UVGAMI_OT_relax_island,
     UVGAMI_OT_unwrap_area,
@@ -103,6 +104,7 @@ classes = (
     UVGAMI_OT_pack,
     UVGAMI_OT_unwrap_island,
     UVGAMI_OT_relax_island,
+    UVGAMI_OT_quadrify,
     UVGAMI_OT_combine_islands,
     UVGAMI_OT_unwrap_area,
     UVGAMI_OT_relax_area,

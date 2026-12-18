@@ -10,10 +10,20 @@ from ..no_bpy import (
     faces_by_edge,
     fan_areas,
     islands_from_uvs,
+    same_island_shape,
     signed_area,
     sorted_pair,
 )
-from ..no_bpy.mesh import faces_from_arrays
+from ..no_bpy.island_repair import finish_uvs, quadrify_island
+from ..no_bpy.mesh import (
+    COLLAPSED_UV_AREA,
+    MeshArrays,
+    corners_of_faces,
+    face_starts,
+    faces_from_arrays,
+    fit_uvs_keeping_area,
+    split_per_face,
+)
 from ..no_bpy.mesh_reads import loop_vertices_and_face_sizes
 from ..proxy import (
     ProxyIslandUVs,
@@ -35,6 +45,8 @@ from ..utils.mesh import (
     mesh_arrays,
     new_bmesh,
     set_bmesh,
+    set_loop_uvs,
+    triangle_loops_and_faces,
     triangulate_mesh,
 )
 from ..utils.paths import (
@@ -42,7 +54,7 @@ from ..utils.paths import (
     get_extension_dir_path,
     unused_input_path,
 )
-from ..utils.uvgami_tools import tools_command
+from ..utils.uvgami_tools import SUPPORTS_QUADRIFY, tools_command
 
 AreaTargets = namedtuple("AreaTargets", "targets whole_islands hole_rings")
 UnchangedIslandSummary = namedtuple(
@@ -654,6 +666,110 @@ class UVGAMI_OT_relax_island(IslandOperator, bpy.types.Operator):
     bl_description = "Relax the selected islands to reduce stretching"
     queue_target = staticmethod(queue_relax)
     verb = "Relaxing"
+
+
+IslandGeometry = namedtuple("IslandGeometry", "indices mesh triangles")
+
+
+class IslandMesh:
+    def __init__(self, data):
+        self.mesh = mesh_arrays(data)
+        self.coordinates = loop_uvs(data)
+        self.starts = face_starts(self.mesh.totals)
+        self.triangles, self.triangle_faces = triangle_loops_and_faces(data)
+        self.triangle_counts = self.mesh.totals - 2
+        self.triangle_starts = face_starts(self.triangle_counts)
+
+    def geometry(self, faces):
+        indices = corners_of_faces(self.starts, self.mesh.totals, faces)
+        part = MeshArrays(
+            self.mesh.positions, self.mesh.corners[indices], self.mesh.totals[faces]
+        )
+        selected = corners_of_faces(self.triangle_starts, self.triangle_counts, faces)
+        offsets = numpy.repeat(
+            face_starts(part.totals) - self.starts[faces], self.triangle_counts[faces]
+        )
+        return IslandGeometry(
+            indices, part, self.triangles[selected] + offsets[:, None]
+        )
+
+
+class UVGAMI_OT_quadrify(bpy.types.Operator):
+    bl_idname = "uvgami.quadrify"
+    bl_label = "Quadrify"
+    bl_description = "Straighten the selected islands into a rectangular grid"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH" and SUPPORTS_QUADRIFY
+
+    def execute(self, context):
+        obj = context.active_object
+        bpy.ops.object.mode_set(mode="OBJECT")
+        try:
+            targets = target_islands(obj)
+            source = IslandMesh(obj.data)
+            mesh = source.mesh
+            starts = source.starts
+            coordinates = source.coordinates
+            proposed = coordinates.copy()
+            selections = []
+            remaining = []
+            for island in targets:
+                if island.area < COLLAPSED_UV_AREA:
+                    continue
+                geometry = source.geometry(island.faces)
+                indices = geometry.indices
+                selections.append((island, indices))
+                result = quadrify_island(
+                    geometry.mesh, coordinates[indices], geometry.triangles
+                )
+                if result is None:
+                    remaining.extend(island.faces)
+                else:
+                    proposed[indices] = result
+            if remaining:
+                indices = corners_of_faces(starts, mesh.totals, remaining)
+                used, corners = numpy.unique(mesh.corners[indices], return_inverse=True)
+                part = MeshArrays(mesh.positions[used], corners, mesh.totals[remaining])
+                changes = finish_uvs(
+                    tools_command(),
+                    get_extension_dir_path() / "repair",
+                    part,
+                    coordinates[indices],
+                    [],
+                    operation="straighten",
+                )
+                moved = indices[
+                    face_starts(part.totals)[changes.faces] + changes.corners
+                ]
+                proposed[moved] = changes.uvs
+            changed = 0
+            for island, indices in selections:
+                result = proposed[indices]
+                if same_island_shape(coordinates[indices], result):
+                    continue
+                fit = fit_uvs_keeping_area(
+                    split_per_face(result, mesh.totals[island.faces]),
+                    island.area,
+                    island.bbox,
+                )
+                coordinates[indices] = [fit(point) for point in result]
+                changed += 1
+            if not changed:
+                self.report(
+                    {"INFO"},
+                    "The selected islands are already aligned or could not form a rectangle",
+                )
+                return {"CANCELLED"}
+            set_loop_uvs(obj.data, coordinates)
+            return {"FINISHED"}
+        except (FixError, EngineError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        finally:
+            bpy.ops.object.mode_set(mode="EDIT")
 
 
 class UVGAMI_OT_combine_islands(FixOperatorMixin, bpy.types.Operator):

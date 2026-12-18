@@ -438,6 +438,7 @@ class UVGAMI_PT_island_uv(bpy.types.Panel):
         column.operator("uvgami.relax_island", **icon_keywords("relax"))
         if ENGINES["OPTCUTS"].supports_combine_islands:
             column.operator("uvgami.combine_islands", **icon_keywords("combine"))
+        column.operator("uvgami.quadrify", **icon_keywords("quadrify"))
 
         area = box.box()
         row = area.row()
