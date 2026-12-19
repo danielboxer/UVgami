@@ -55,6 +55,11 @@ from .src.ops.plan import (
     UVGAMI_PT_plan_part,
     stop_plan,
 )
+from .src.ops.split_island import (
+    UVGAMI_OT_split_island,
+    UVGAMI_OT_stop_split_island,
+    stop_split_island,
+)
 from .src.ops.start import UVGAMI_OT_start
 from .src.ops.stop import (
     UVGAMI_OT_cancel,
@@ -106,6 +111,8 @@ classes = (
     UVGAMI_OT_relax_island,
     UVGAMI_OT_quadrify,
     UVGAMI_OT_combine_islands,
+    UVGAMI_OT_split_island,
+    UVGAMI_OT_stop_split_island,
     UVGAMI_OT_unwrap_area,
     UVGAMI_OT_relax_area,
     UVGAMI_OT_cancel,
@@ -136,6 +143,7 @@ def _on_load_pre(*args):
     # load_post runs after the old file's objects are gone
     manager.shutdown()
     stop_plan()
+    stop_split_island()
 
 
 addon_keymaps = []
@@ -167,6 +175,7 @@ def unregister():
     addon_keymaps.clear()
     manager.shutdown()
     stop_plan()
+    stop_split_island()
     if _on_load_pre in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_on_load_pre)
     del bpy.types.Scene.uvgami

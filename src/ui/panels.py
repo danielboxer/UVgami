@@ -3,6 +3,7 @@ import bpy
 from ..engines import ENGINES, active_engine, installed_engines
 from ..ops.guides import is_draw_active
 from ..ops.plan import draw_unwrap_and_plan
+from ..ops.split_island import is_split_island_active
 from ..unwrap.job import Result
 from ..unwrap.logger import logger
 from ..unwrap.manager import manager
@@ -439,6 +440,13 @@ class UVGAMI_PT_island_uv(bpy.types.Panel):
         if ENGINES["OPTCUTS"].supports_combine_islands:
             column.operator("uvgami.combine_islands", **icon_keywords("combine"))
         column.operator("uvgami.quadrify", **icon_keywords("quadrify"))
+
+        split = box.box().row()
+        split.scale_y = 1.5
+        if is_split_island_active():
+            split.operator("uvgami.stop_split_island", icon="UV_EDGESEL", depress=True)
+        else:
+            split.operator("uvgami.split_island", icon="UV_EDGESEL")
 
         area = box.box()
         row = area.row()
