@@ -7,6 +7,7 @@ from mathutils.bvhtree import BVHTree
 from ..no_bpy import islands_from_uvs
 from ..no_bpy.split_island import IslandCuts
 from ..utils.mesh import set_loop_uvs
+from ..utils.ui import draw_status_hints
 from .fix_tools import FixError, IslandMesh
 
 
@@ -61,7 +62,7 @@ class SplitPreview:
     def apply(self, obj):
         result = self.cuts.split()
         if result is None:
-            raise FixError("Could not open this cut safely")
+            raise FixError("Can't split the island along this line, try another one")
         self.source.coordinates[self.geometry.indices] = result
         bpy.ops.object.mode_set(mode="OBJECT")
         try:
@@ -129,6 +130,17 @@ def draw_split_cut():
         batch.draw(shader)
 
 
+def _draw_split_status(header, context):
+    draw_status_hints(
+        header.layout,
+        [
+            ("Split Island", ["MOUSE_LMB"]),
+            ("Exit", ["MOUSE_RMB", "EVENT_ESC"]),
+        ],
+        context,
+    )
+
+
 NAVIGATION_EVENTS = {
     "MIDDLEMOUSE",
     "WHEELUPMOUSE",
@@ -164,9 +176,7 @@ class UVGAMI_OT_split_island(bpy.types.Operator):
             self.report({"WARNING"}, "Show a complete UV island to split")
             return {"CANCELLED"}
         _split_mode = SplitMode(context, preview)
-        context.workspace.status_text_set(
-            "Left Click: Split Island    Esc or Right Click: Exit"
-        )
+        context.workspace.status_text_set(_draw_split_status)
         context.window_manager.modal_handler_add(self)
         context.area.tag_redraw()
         return {"RUNNING_MODAL"}

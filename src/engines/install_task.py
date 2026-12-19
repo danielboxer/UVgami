@@ -3,6 +3,7 @@ import threading
 import bpy
 
 from ..utils.ui import tag_redraw
+from .download import CorruptDownloadError, DownloadError
 
 
 def idle_task_state():
@@ -64,11 +65,18 @@ def report_progress(done, total):
     task_state["bytes_total"] = total
 
 
-def _run_task(task):
+def _run_task(task, label):
     try:
         task()
     except Exception as error:
-        task_state["error"] = str(error)
+        print(f"UVgami {label} failed: {error}")
+        if isinstance(error, CorruptDownloadError):
+            message = "The download was corrupted, try again"
+        elif isinstance(error, DownloadError):
+            message = "Download failed, check your connection and try again"
+        else:
+            message = f"{label} failed: {error}"
+        task_state["error"] = message
     finally:
         task_state["running"] = False
 
@@ -103,7 +111,7 @@ class InstallTask:
         task_state.update(idle_task_state(), running=True, owner=self.owner)
         # blender operator properties are unsafe to read from another thread
         threading.Thread(
-            target=_run_task, args=(self.build_task(),), daemon=True
+            target=_run_task, args=(self.build_task(), self.bl_label), daemon=True
         ).start()
 
         self._timer = context.window_manager.event_timer_add(0.5, window=context.window)
@@ -122,7 +130,7 @@ class InstallTask:
         invalidate_engine_caches()
         tag_redraw(area_types=INSTALL_AREAS)
         if task_state["error"] is not None:
-            self.report({"ERROR"}, f"{self.bl_label} failed: {task_state['error']}")
+            self.report({"ERROR"}, task_state["error"])
             return {"CANCELLED"}
         self.report({"INFO"}, self.done_message)
         return {"FINISHED"}

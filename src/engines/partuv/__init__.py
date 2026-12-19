@@ -33,7 +33,6 @@ from .install import (
     UVGAMI_OT_uninstall_partuv,
 )
 
-# the superhive build ships without the partfield package
 if importlib.util.find_spec(f"{__name__}.partfield") is not None:
     from . import partfield
 else:

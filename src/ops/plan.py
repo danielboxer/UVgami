@@ -856,6 +856,15 @@ def _status_hints():
     )
     if _session is None:
         return [switch, ("Cancel", ["EVENT_ESC"])]
+    regions = _session.regions
+    if _mode == "DRAW" and regions is not None and regions.anchors:
+        return [
+            ("Draw Region", ["MOUSE_LMB"]),
+            ("Cancel Draw", ["MOUSE_RMB", "EVENT_ESC"]),
+            ("Remove Point", ["EVENT_CTRL", "EVENT_Z"]),
+            switch,
+            ("Reset Regions", ["EVENT_R"]),
+        ]
     hints = []
     if _mode == "PARTS":
         hints.append(("Part Settings", ["MOUSE_LMB"]))
@@ -864,7 +873,7 @@ def _status_hints():
     elif _mode == "DRAW":
         hints.append(("Draw Region", ["MOUSE_LMB"]))
         hints.append(("Cancel Draw", ["MOUSE_RMB"]))
-    elif _session.regions is not None:
+    elif regions is not None:
         hints.append(("Pick Region", ["MOUSE_LMB"]))
         hints.append(("Cycle Borders", ["EVENT_SHIFT", "MOUSE_LMB"]))
         if _session.marks_no_seams():
@@ -873,6 +882,7 @@ def _status_hints():
         *hints,
         switch,
         ("Undo", ["EVENT_CTRL", "EVENT_Z"]),
+        ("Redo", ["EVENT_CTRL", "EVENT_SHIFT", "EVENT_Z"]),
         ("Reset Regions", ["EVENT_R"]),
         ("Finish", ["EVENT_ESC"]),
     ]
@@ -1017,6 +1027,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                 self.draw_press = None
                 editor.anchors.clear()
                 editor.preview = None
+                context.workspace.status_text_set(_draw_status)
                 tag_redraw()
                 return {"RUNNING_MODAL"}
             if editor.anchors and event.type == "Z" and (event.ctrl or event.oskey):
@@ -1024,6 +1035,7 @@ class UVGAMI_OT_plan(bpy.types.Operator):
                     self.draw_press = None
                     editor.anchors.pop()
                     editor.preview = None
+                    context.workspace.status_text_set(_draw_status)
                     tag_redraw()
                 return {"RUNNING_MODAL"}
         # blender's undo frees the mesh the session reads, including while regions load
@@ -1120,6 +1132,8 @@ class UVGAMI_OT_plan(bpy.types.Operator):
         handled = session.click()
         if _mode == "DRAW" and event.value == "PRESS" and handled and editor.anchors:
             self.draw_press = (event.mouse_x, event.mouse_y)
+        if _mode == "DRAW":
+            context.workspace.status_text_set(_draw_status)
         tag_redraw()
         return {"RUNNING_MODAL"} if handled else {"PASS_THROUGH"}
 
@@ -1236,7 +1250,9 @@ class UVGAMI_OT_set_part_mode(bpy.types.Operator):
 class UVGAMI_OT_set_part_keep_uvs(bpy.types.Operator):
     bl_idname = "uvgami.set_part_keep_uvs"
     bl_label = "Keep Original UVs"
-    bl_description = "Leave the selected parts out of the unwrap and keep their UV map"
+    bl_description = (
+        "Keep the selected parts' UV maps and pack them with the other parts"
+    )
 
     keep: bpy.props.BoolProperty(name="Keep Original UVs")
 

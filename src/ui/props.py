@@ -18,7 +18,7 @@ SETTING_ICONS_AND_LABELS = {
     "priority": IconAndLabel("priority", "Priority"),
     "split_regions": IconAndLabel("regions", "Segmentation"),
     "import_uvs": IconAndLabel("import-uvs", "Import UVs"),
-    WEIGHTS_SETTING: IconAndLabel("seam-restrictions", "Weights"),
+    WEIGHTS_SETTING: IconAndLabel("seam-restrictions", "Seam Weights"),
     "proxy_mode": IconAndLabel("proxy", "Proxy"),
     "stack_similar": IconAndLabel("LINKED", "Stack Similar"),
     "symmetry": IconAndLabel("symmetry", "Symmetry"),
@@ -35,9 +35,9 @@ def _setting_entry(props, path, *, supported):
 
 
 PRIORITY_LABELS = {
-    "LESS_STRETCH": "Less Stretch",
+    "LESS_STRETCH": "Reduce Stretch",
     "BALANCED": "Balanced",
-    "FEWER_SEAMS": "Fewer Seams",
+    "FEWER_SEAMS": "Reduce Seams",
 }
 
 
@@ -196,11 +196,11 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
         items=(
             (
                 "LESS_STRETCH",
-                "Less Stretch",
+                "Reduce Stretch",
                 "Least stretching, but the most seams and the slowest unwrap",
             ),
             ("BALANCED", "Balanced", "Low stretching with moderate seams"),
-            ("FEWER_SEAMS", "Fewer Seams", "Fewest seams, with visible stretching"),
+            ("FEWER_SEAMS", "Reduce Seams", "Fewest seams, with visible stretching"),
         ),
         default="BALANCED",
     )
@@ -222,7 +222,7 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
         set=_segmentation_detail_set,
     )
     import_uvs: bpy.props.BoolProperty(
-        name="", description="Use the UV map on the mesh as input"
+        name="", description="Start from the model's UV map"
     )
     keep_quads: bpy.props.BoolProperty(
         name="",

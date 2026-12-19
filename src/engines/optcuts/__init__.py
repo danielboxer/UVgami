@@ -156,8 +156,13 @@ class OptcutsEngine(OptcutsInstall):
             110: EngineFailure("Area UVs Too Broken To Pin", moves_to_invalid=True),
             112: EngineFailure("Flatten Failed", moves_to_invalid=True),
             113: EngineFailure("Invalid Coordinates", moves_to_invalid=True),
-            114: EngineFailure("Island UVs Too Broken To Relax", moves_to_invalid=True),
-            115: EngineFailure("Inconsistent Face Orientation", moves_to_invalid=True),
+            114: EngineFailure(
+                "Relax doesn't work on folded islands, use Unwrap instead",
+                moves_to_invalid=True,
+            ),
+            115: EngineFailure(
+                "Flipped faces, recalculate normals", moves_to_invalid=True
+            ),
             116: EngineFailure("Zero Area Faces", moves_to_invalid=True),
             117: EngineFailure("Symmetry Plane Needs UVs", moves_to_invalid=True),
             118: EngineFailure("Output Could Not Be Saved", moves_to_invalid=False),

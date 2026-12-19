@@ -51,7 +51,7 @@ def _draw_viewer_status(header, context):
         header.layout,
         [
             ("Switch Unwrap", ["EVENT_LEFT_ARROW", "EVENT_RIGHT_ARROW"]),
-            ("Exit", ["MOUSE_LMB", "EVENT_ESC"]),
+            ("Exit", ["MOUSE_LMB", "MOUSE_RMB", "EVENT_ESC"]),
         ],
         context,
     )

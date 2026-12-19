@@ -141,7 +141,7 @@ class UVGAMI_OT_cancel(bpy.types.Operator):
 class UVGAMI_OT_cancel_background(bpy.types.Operator):
     bl_idname = "uvgami.cancel_background"
     bl_label = "Cancel"
-    bl_description = "Cancel this preseed or proxy finish"
+    bl_description = "Cancel the UV unwrap of this mesh"
 
     name: bpy.props.StringProperty()
 

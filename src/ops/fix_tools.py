@@ -176,10 +176,10 @@ def triangulate_recording_original_faces(temp):
 
 
 IDENTICAL_UNWRAP = UnchangedIslandSummary(
-    heading_one="The unwrap result was identical",
-    heading_many="The unwrap results were identical",
-    note_one="The unwrap result was identical for 1 island",
-    note_many="The unwrap result was identical for {count} islands",
+    heading_one="Unwrapping produced the same seams and UVs",
+    heading_many="Unwrapping produced the same seams and UVs",
+    note_one="Unwrapping produced the same seams and UVs for 1 island",
+    note_many="Unwrapping produced the same seams and UVs for {count} islands",
 )
 
 
@@ -757,11 +757,14 @@ class UVGAMI_OT_quadrify(bpy.types.Operator):
                 )
                 coordinates[indices] = [fit(point) for point in result]
                 changed += 1
-            if not changed:
+            if not changed and remaining:
                 self.report(
                     {"INFO"},
-                    "The selected islands are already aligned or could not form a rectangle",
+                    "Quadrify only works on quads that can form a rectangular grid",
                 )
+                return {"CANCELLED"}
+            if not changed:
+                self.report({"INFO"}, "The selected islands are already straight")
                 return {"CANCELLED"}
             set_loop_uvs(obj.data, coordinates)
             return {"FINISHED"}
@@ -798,7 +801,6 @@ class UVGAMI_OT_combine_islands(FixOperatorMixin, bpy.types.Operator):
             area=sum(target.area for target in targets),
         )
 
-        # the lite build has no no_bpy.combine
         from ..no_bpy.combine import combined_seams
 
         def queue_one(index, input_path):

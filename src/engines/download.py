@@ -18,6 +18,10 @@ class DownloadError(RuntimeError):
     pass
 
 
+class CorruptDownloadError(DownloadError):
+    pass
+
+
 def with_retries(url, call, attempts=_ATTEMPTS, backoff=_BACKOFF):
     error = None
     tried = 0
@@ -85,4 +89,4 @@ def verify_sha256(path, expected):
     with open(path, "rb") as file:
         actual = hashlib.file_digest(file, "sha256").hexdigest()
     if actual != expected:
-        raise DownloadError(f"{Path(path).name} does not match its sha256")
+        raise CorruptDownloadError(f"{Path(path).name} does not match its sha256")

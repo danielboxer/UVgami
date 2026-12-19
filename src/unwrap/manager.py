@@ -886,17 +886,18 @@ class UnwrapManager:
 
             if self.transfer_uv_failed:
                 detail = self.transfer_uv_fail_detail or "unknown reason"
-                lines.append(f"UV transfer failed: {detail}.")
+                print(f"UVgami UV transfer failed: {detail}")
+                lines.append("UV transfer failed, see the console")
 
             if self.transfer_uv_split_count > 0:
                 count = self.transfer_uv_split_count
                 lines.append(f"UV transfer split {count} face(s) crossed by a seam.")
 
             if self.error_code != 0:
-                error_message = f"An unknown error occurred: {self.error_code}"
+                lines.append(f"The engine crashed ({self.error_code}), see the console")
+                error_message = f"Unknown engine error {self.error_code}"
                 if self.error_stderr:
                     error_message += f" ({self.error_stderr})"
-                lines.append(error_message)
                 logger.add_error(error_message)
 
             for error_message in dict.fromkeys(self.error_messages):

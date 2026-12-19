@@ -21,7 +21,7 @@ PreparedMeshes = namedtuple("PreparedMeshes", ["inputs", "reports", "input_sizes
 class UVGAMI_OT_start(bpy.types.Operator):
     bl_idname = "uvgami.start"
     bl_label = "Unwrap"
-    bl_description = "Start UV unwrap process"
+    bl_description = "Start UV unwrap"
 
     def execute(self, context):
         props = context.scene.uvgami

@@ -791,7 +791,8 @@ class SessionBuilder:
                 logger.add_error(f"{name}: {reason}")
         if (face_states == OVERLAPPING).any():
             logger.add_error(
-                f"{name}: a No Seams region overlaps itself, split it with a border"
+                f"A No Seams region on {name} has overlapping UVs. "
+                "Split it into smaller regions"
             )
         refused = numpy.isin(face_states, list(REFUSALS))
         flattened = no_seams.copy()
