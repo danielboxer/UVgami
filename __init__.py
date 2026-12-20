@@ -49,10 +49,9 @@ from .src.ops.misc import (
 from .src.ops.pack import UVGAMI_OT_pack
 from .src.ops.plan import (
     UVGAMI_OT_plan,
-    UVGAMI_OT_set_part_keep_uvs,
-    UVGAMI_OT_set_part_mode,
     UVGAMI_OT_stop_plan,
-    UVGAMI_PT_plan_part,
+    remove_isolation_before_save,
+    restore_isolation_after_save,
     stop_plan,
 )
 from .src.ops.split_island import (
@@ -104,8 +103,6 @@ classes = (
     UVGAMI_OT_clear_draw,
     UVGAMI_OT_plan,
     UVGAMI_OT_stop_plan,
-    UVGAMI_OT_set_part_mode,
-    UVGAMI_OT_set_part_keep_uvs,
     UVGAMI_OT_pack,
     UVGAMI_OT_unwrap_island,
     UVGAMI_OT_relax_island,
@@ -130,7 +127,6 @@ classes = (
     UVGAMI_PT_misc,
     UVGAMI_PT_pack,
     UVGAMI_PT_grid,
-    UVGAMI_PT_plan_part,
     # engine groups must register before the main group that points to them
     *engine_classes,
     UVGAMI_PG_properties,
@@ -160,13 +156,15 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.uvgami = bpy.props.PointerProperty(type=UVGAMI_PG_properties)
     bpy.app.handlers.load_pre.append(_on_load_pre)
+    bpy.app.handlers.save_pre.append(remove_isolation_before_save)
+    bpy.app.handlers.save_post.append(restore_isolation_after_save)
     # blender has no add-on keyconfig in background mode
     keyconfig = bpy.context.window_manager.keyconfigs.addon
     if keyconfig is not None:
         keymap = keyconfig.keymaps.new(name="Weight Paint", space_type="EMPTY")
-        for operator, key in (("uvgami.clear_draw", "R"), ("uvgami.exit_draw", "ESC")):
-            item = keymap.keymap_items.new(operator, key, "PRESS")
-            addon_keymaps.append((keymap, item))
+        clear = keymap.keymap_items.new("uvgami.clear_draw", "R", "PRESS", alt=True)
+        exit_paint = keymap.keymap_items.new("uvgami.exit_draw", "ESC", "PRESS")
+        addon_keymaps.extend([(keymap, clear), (keymap, exit_paint)])
 
 
 def unregister():
@@ -178,6 +176,9 @@ def unregister():
     stop_split_island()
     if _on_load_pre in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_on_load_pre)
+    if remove_isolation_before_save in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(remove_isolation_before_save)
+        bpy.app.handlers.save_post.remove(restore_isolation_after_save)
     del bpy.types.Scene.uvgami
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

@@ -31,6 +31,23 @@ def face_vertices(mesh):
     return faces_from_arrays(*loop_vertices_and_face_sizes(mesh))
 
 
+def face_flags(mesh, name):
+    flags = numpy.zeros(len(mesh.polygons), dtype=bool)
+    attribute = mesh.attributes.get(name)
+    if attribute is not None:
+        attribute.data.foreach_get("value", flags)
+    return flags
+
+
+def write_face_flags(mesh, name, flags):
+    attribute = mesh.attributes.get(name)
+    if attribute is None:
+        if not flags.any():
+            return
+        attribute = mesh.attributes.new(name, "BOOLEAN", "FACE")
+    attribute.data.foreach_set("value", flags)
+
+
 def mesh_arrays(mesh):
     return MeshArrays(vertex_position_array(mesh), *loop_vertices_and_face_sizes(mesh))
 

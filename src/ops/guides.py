@@ -45,7 +45,7 @@ PAINT_STATUS_HINTS = [
     ("Paint", ["MOUSE_LMB"]),
     ("Erase", ["EVENT_CTRL", "MOUSE_LMB"]),
     ("Radius", ["EVENT_F"]),
-    ("Clear", ["EVENT_R"]),
+    ("Clear", ["EVENT_ALT", "EVENT_R"]),
     ("Finish", ["EVENT_ESC"]),
 ]
 

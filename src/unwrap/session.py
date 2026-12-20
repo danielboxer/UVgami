@@ -48,6 +48,7 @@ from ..utils.mesh import (
     applied_matrix,
     check_exists,
     deselect_all,
+    face_flags,
     get_shading_modifiers,
     loop_starts,
     loop_uvs,
@@ -661,11 +662,11 @@ class SessionBuilder:
         )
 
     def _no_seams_faces(self, obj, border_edges):
-        from ..segmentation import no_seams_marks
+        from ..segmentation import NO_SEAMS_MARK_ATTRIBUTE
 
         mesh = obj.data
         props = manager.props
-        marks = no_seams_marks(mesh)
+        marks = face_flags(mesh, NO_SEAMS_MARK_ATTRIBUTE)
         if not self.engine.uses_no_seams(props) or not marks.any():
             return numpy.zeros(len(marks), dtype=bool)
         from ..no_bpy.no_seams import whole_marked_regions

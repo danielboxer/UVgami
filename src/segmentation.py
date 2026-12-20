@@ -90,23 +90,6 @@ def write_regions(mesh, fine_labels, border_flags, loop_flags, *, seam_flags=Non
         mesh.attributes.remove(seams)
 
 
-def no_seams_marks(mesh):
-    marks = numpy.zeros(len(mesh.polygons), dtype=bool)
-    attribute = mesh.attributes.get(NO_SEAMS_MARK_ATTRIBUTE)
-    if attribute is not None:
-        attribute.data.foreach_get("value", marks)
-    return marks
-
-
-def write_no_seams_marks(mesh, marks):
-    attribute = mesh.attributes.get(NO_SEAMS_MARK_ATTRIBUTE)
-    if attribute is None:
-        if not marks.any():
-            return
-        attribute = mesh.attributes.new(NO_SEAMS_MARK_ATTRIBUTE, "BOOLEAN", "FACE")
-    attribute.data.foreach_set("value", marks)
-
-
 REGION_ATTRIBUTES = (
     REGION_ATTRIBUTE,
     BORDER_ATTRIBUTE,

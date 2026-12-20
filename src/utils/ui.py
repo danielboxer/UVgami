@@ -75,7 +75,7 @@ def draw_status_hints(layout, hints, context):
     widget_unit = round(18 * system.ui_scale) + 2 * system.pixel_size
     wide_icons = {"EVENT_ESC"}
     if sys.platform != "darwin":
-        wide_icons.add("EVENT_CTRL")
+        wide_icons.update({"EVENT_CTRL", "EVENT_ALT"})
     row = layout.row(align=True)
     for text, icons in hints:
         for index, icon in enumerate(icons):

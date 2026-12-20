@@ -13,7 +13,7 @@ from ..unwrap.session import MeshInput, SessionBuilder
 from ..utils.mesh import deselect_all, is_shading_modifier
 from ..utils.paths import get_preferences
 from ..utils.uvgami_tools import tools_command
-from .plan import stop_plan
+from .plan import show_all_parts, stop_plan
 
 PreparedMeshes = namedtuple("PreparedMeshes", ["inputs", "reports", "input_sizes"])
 
@@ -57,6 +57,8 @@ class UVGAMI_OT_start(bpy.types.Operator):
             active = context.active_object
             if active is not None and active.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
+            # the copies below apply modifiers, the isolate one included
+            show_all_parts()
 
             prepared = prepare_meshes(context, engine)
             info.objects = prepared.input_sizes
