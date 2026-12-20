@@ -10,6 +10,7 @@ body:
         - Blender add-on
         - Web app
         - Desktop app
+        - UVgami Lite add-on
     validations:
       required: true
   - type: input
