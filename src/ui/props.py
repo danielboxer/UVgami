@@ -50,6 +50,10 @@ def _priority_entry(props):
     )
 
 
+def _join_halves_suffix(props):
+    return ", Join Halves " + ("On" if props.join_halves else "Off")
+
+
 def unwrap_settings(props, objects):
     engine = active_engine(props.engine)
     import_uvs_shown = engine.supports_import_uvs and not engine.import_uvs_ignored(
@@ -60,6 +64,10 @@ def unwrap_settings(props, objects):
     segmentation_label += " On" if props.split_regions else " Off"
     if SUPPORTS_SEGMENTATION_DETAIL:
         segmentation_label += f", Detail {props.segmentation_detail:.1f}×"
+    symmetry_icon, symmetry_label = SETTING_ICONS_AND_LABELS["symmetry"]
+    if engine.keeps_plane_vertices_on_u_zero:
+        symmetry_label += " On" if props.symmetry else " Off"
+        symmetry_label += _join_halves_suffix(props)
     return engine.active_settings(props) + only_active(
         (
             _priority_entry(props),
@@ -81,7 +89,16 @@ def unwrap_settings(props, objects):
             ),
             _setting_entry(props, "proxy_mode", supported=engine.supports_proxy),
             _setting_entry(props, "stack_similar", supported=True),
-            _setting_entry(props, "symmetry", supported=True),
+            (
+                symmetry_icon,
+                symmetry_label,
+                "symmetry",
+                is_non_default(props, "symmetry")
+                or (
+                    engine.keeps_plane_vertices_on_u_zero
+                    and is_non_default(props, "join_halves")
+                ),
+            ),
             _setting_entry(props, "unwrap_timeout", supported=True),
             _setting_entry(props, "keep_quads", supported=engine.supports_keep_quads),
             _setting_entry(
@@ -116,6 +133,11 @@ def setting_with_value(props, path):
         shown = bpy.types.UILayout.enum_item_name(group, name, value)
     if path == "split_regions" and SUPPORTS_SEGMENTATION_DETAIL:
         shown += f", Detail {props.segmentation_detail:.1f}×"
+    if (
+        path == "symmetry"
+        and active_engine(props.engine).keeps_plane_vertices_on_u_zero
+    ):
+        shown += _join_halves_suffix(props)
     return f"{label}: {shown}"
 
 
@@ -316,14 +338,11 @@ class UVGAMI_PG_properties(bpy.types.PropertyGroup):
     #     ),
     #     default=False,
     # )
-    # sym_weld: bpy.props.BoolProperty(
-    #     name="Weld Plane",
-    #     description=(
-    #         "Join the two halves across the symmetry plane in UV space."
-    #         " Off cuts a seam along the plane"
-    #     ),
-    #     default=True,
-    # )
+    join_halves: bpy.props.BoolProperty(
+        name="Join Halves",
+        description="Join symmetrical halves when possible",
+        default=True,
+    )
     grid_type: bpy.props.EnumProperty(
         name="Grid Type",
         description="The type of grid material to add",

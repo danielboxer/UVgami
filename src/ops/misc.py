@@ -61,6 +61,8 @@ class UVGAMI_OT_reset_setting(bpy.types.Operator):
         else:
             if self.path == "split_regions":
                 reset_prop(context.scene.uvgami, "segmentation_detail")
+            if self.path == "symmetry":
+                reset_prop(context.scene.uvgami, "join_halves")
             reset_prop(*setting_group_and_name(context.scene.uvgami, self.path))
         # unset skips the notifier a normal click sends
         tag_redraw()

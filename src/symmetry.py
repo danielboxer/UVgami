@@ -238,7 +238,10 @@ class Symmetrise:
         self,
         symmetry,
         # overlap,
+        *,
+        joins_halves,
     ):
+        self.joins_halves = joins_halves
         self.axis = symmetry.axis
         self.center = mathutils.Vector(symmetry.center)
         # self.overlap = overlap
@@ -270,6 +273,8 @@ class Symmetrise:
         return numpy.concatenate((positions, flipped))
 
     def write_plane_sidecar(self, path, mesh, *, keep_charts):
+        if not self.joins_halves:
+            return
         index = "XYZ".index(self.axis)
         distance = numpy.abs(vertex_position_array(mesh)[:, index] - self.center[index])
         on_plane = numpy.flatnonzero(distance <= self.tolerance).tolist()
@@ -287,9 +292,15 @@ class Symmetrise:
         mesh = output.data
         has_uvs = mesh.uv_layers.active is not None
         if has_uvs:
-            # bmesh.ops.mirror flips u about 0.5
             coords = loop_uvs(mesh)
-            coords[:, 0] += 0.5
+            # optcuts puts glued plane vertices at u 0
+            line = 0.0
+            if not self.joins_halves:
+                left, right = coords[:, 0].min(), coords[:, 0].max()
+                # blender joins mirrored corners that land on the same uv
+                line = right + (right - left)
+            # bmesh.ops.mirror flips u about 0.5
+            coords[:, 0] += 0.5 - line
             set_loop_uvs(mesh, coords)
 
         corners, totals = loop_vertices_and_face_sizes(mesh)

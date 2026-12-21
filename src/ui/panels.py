@@ -357,9 +357,11 @@ class UVGAMI_PT_advanced(EnginePanel, bpy.types.Panel):
             # overlap = row.row()
             # overlap.active = engine.uses_symmetry(props)
             # overlap.prop(props, "sym_overlap")
-            # weld = box.row()
-            # weld.active = engine.uses_symmetry(props) and engine.supports_plane_glue
-            # weld.prop(props, "sym_weld")
+            if props.symmetry and engine.keeps_plane_vertices_on_u_zero:
+                split = box.split(factor=0.7)
+                split.active = not engine.uses_import_uvs(props)
+                split.label(text="Join Halves", icon="BLANK1")
+                split.prop(props, "join_halves", text="")
 
         if engine.supports_regions:
             split = box.split(factor=0.7)

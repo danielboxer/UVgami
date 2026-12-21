@@ -374,7 +374,7 @@ def piece_is_symmetric(piece):
     return bool(flags.all())
 
 
-def symmetry_job(symmetry):
+def symmetry_job(symmetry, *, joins_halves):
     if symmetry is None or symmetry.kind == "WHOLE":
         return None
     if symmetry.kind == "MIRROR_UVS":
@@ -382,6 +382,7 @@ def symmetry_job(symmetry):
     return Symmetrise(
         symmetry,
         # props.sym_overlap,
+        joins_halves=joins_halves,
     )
 
 
@@ -643,7 +644,7 @@ class SessionBuilder:
         separate = functools.partial(
             self._separate,
             obj,
-            symmetrize_job=symmetry_job(symmetry),
+            symmetrize_job=symmetry_job(symmetry, joins_halves=props.join_halves),
             had_uv_layer=obj.data.uv_layers.active is not None,
             border_positions=border_positions,
             border_edges=border_edges,
