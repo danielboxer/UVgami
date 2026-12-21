@@ -8,12 +8,12 @@ from ..binary_engine import (
 )
 
 # must match the xatlas engine VERSION
-XATLAS_VERSION = "0.3.0"
+XATLAS_VERSION = "0.3.1"
 XATLAS_MINIMUM_VERSION = "0.3.0"
 XATLAS_ARCHIVE_SHA256S = {
-    "windows": "85ee6d65a67b63d5e1954eca2604eed1083a0b6afd3b4bcdc615f1d3063acd80",
-    "linux": "9cb3433c4adf6557306f5718834767d19195814d9f8b784dd83007730c3ea724",
-    "macos-arm64": "9e7dd5d389f5b88ca1f2077b491848fdf28ca690b54227683cb3d6e12e1c99cb",
+    "windows": "c5af78340b5305feecc3c22538d3fbf7e074fd21617c4ef1638015bbdbdb0d30",
+    "linux": "382971bb163bbcf743991f398dc0e6e5d6adee82865b915ec85efa80257949b3",
+    "macos-arm64": "11c557886ea6ecd73db7c23dd3e2d83306342b7b9d7b38b093ba5985ac5c32fc",
 }
 XATLAS = EngineRelease(
     "xatlas",

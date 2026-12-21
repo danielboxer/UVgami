@@ -9,12 +9,12 @@ from ..binary_engine import (
 
 PROXY_MODE_DEFAULT = "AUTO"
 # must match the optcuts engine VERSION
-OPTCUTS_VERSION = "1.27.0"
+OPTCUTS_VERSION = "1.27.1"
 OPTCUTS_MINIMUM_VERSION = "1.27.0"
 OPTCUTS_ARCHIVE_SHA256S = {
-    "windows": "db7b7894e198a6179ef3bce76281c388af98affd76294cdf800ba009e9731c24",
-    "linux": "2c88decba7c85e9f311f05bdfa61e9df55d2926eb1907a2af5c6d2efdcb3a4c7",
-    "macos-arm64": "885dbd0284304db6ed5d1e9f6ae7b6de4a94b103da96c63e6c5cecace57fc44b",
+    "windows": "c35c4d933b231ec3720f5ff48d7f17c749ee75161e8e3755155e5ba1bfa6e707",
+    "linux": "8c248b8c320735bd32125d945c2a3efc7e2fe5b87946c3634c7256a87f49628a",
+    "macos-arm64": "bbece8bbec9524b8176383d8742d55fd8053d08469901addc3283b7183605b5a",
 }
 OPTCUTS = EngineRelease(
     "optcuts",

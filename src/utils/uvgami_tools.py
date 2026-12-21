@@ -11,7 +11,7 @@ from .engine_binaries import (
 from .paths import get_dir_path
 
 # must match the engine's VERSION
-UVGAMI_TOOLS_VERSION = "0.14.0"
+UVGAMI_TOOLS_VERSION = "0.18.0"
 
 TOOLS_NAME = "uvgami-tools"
 SUPPORTS_REGION_PREVIEW = True
