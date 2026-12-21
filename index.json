@@ -14,7 +14,7 @@
       ],
       "id": "uvgami_main",
       "name": "UVgami",
-      "version": "2.6.0",
+      "version": "2.7.0",
       "blender_version_min": "4.3.0",
       "platforms": [
         "windows-x64",
@@ -31,9 +31,9 @@
         "files": "Import/export OBJ",
         "network": "Download the unwrapping engines"
       },
-      "archive_url": "https://github.com/danielboxer/UVgami/releases/download/v2.6.0/UVgami.zip",
-      "archive_size": 3023792,
-      "archive_hash": "sha256:71ee0cf66dbb6725ab24d7966506dd395a036e7704655b7e0cca72d5b6f53cbc"
+      "archive_url": "https://github.com/danielboxer/UVgami/releases/download/v2.7.0/UVgami.zip",
+      "archive_size": 3252343,
+      "archive_hash": "sha256:961d675018eb985346edfd15e6930d4649f5b72a207a9e6a7342f3b15529c7cf"
     },
     {
       "schema_version": "1.0.0",
