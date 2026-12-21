@@ -1,8 +1,16 @@
+import blf
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
 IDLE_PROGRESS = (0.0, 0.0, 1.0)
+SEGMENT_COLORS = (
+    (0.0, 0.0, 0.7355, 1),
+    (0.6, 1.0, 0.6, 1),
+    (1.0, 0.0, 0.0, 1),
+)
+FONT = 0
+OUTLINE_SHADOW = 6
 # gpu is unavailable at import time in background mode
 SHADER = None
 
@@ -14,28 +22,64 @@ def _get_shader():
     return SHADER
 
 
+def draw_bar(shares, *, left, bottom, width, height):
+    shader = _get_shader()
+    shader.bind()
+    top = bottom + height
+    start = left
+    for share, color in zip(shares, SEGMENT_COLORS, strict=True):
+        end = start + width * share
+        batch = batch_for_shader(
+            shader,
+            "TRIS",
+            {"pos": ((start, bottom), (end, bottom), (start, top), (end, top))},
+            indices=((0, 1, 2), (2, 1, 3)),
+        )
+        shader.uniform_float("color", color)
+        batch.draw(shader)
+        start = end
+
+
 class ProgressBar:
     def __init__(self):
-        self._batch = [None, None, None]
+        self.shares = IDLE_PROGRESS
+        self.stage_label = ""
+        self.clock = ""
         self._handle = None
         self._space = None
         self.is_active = False
 
     def draw(self):
-        space = bpy.context.space_data
+        context = bpy.context
+        space = context.space_data
         # IMAGE_EDITOR is also the space type of the image viewer and the paint modes
         if space.type == "IMAGE_EDITOR" and space.mode != "UV":
             return
-        shader = _get_shader()
-        shader.bind()
-        segment_colours = [
-            (0.0, 0.0, 0.7355, 1),
-            (0.6, 1.0, 0.6, 1),
-            (1.0, 0.0, 0.0, 1),
-        ]
-        for batch, color in zip(self._batch, segment_colours, strict=True):
-            shader.uniform_float("color", color)
-            batch.draw(shader)
+        preferences = context.preferences
+        scale = preferences.system.ui_scale
+        margin = round(25 * scale)
+        width = round(150 * scale)
+        height = round(5 * scale)
+        draw_bar(
+            self.shares,
+            left=margin,
+            bottom=margin,
+            width=width,
+            height=height,
+        )
+        theme = preferences.themes[0]
+        space_theme = theme.view_3d if space.type == "VIEW_3D" else theme.image_editor
+        blf.size(FONT, preferences.ui_styles[0].widget.points * scale)
+        blf.color(FONT, *space_theme.space.text_hi, 1.0)
+        blf.enable(FONT, blf.SHADOW)
+        blf.shadow(FONT, OUTLINE_SHADOW, 0.0, 0.0, 0.0, 1.0)
+        text_bottom = margin + 2 * height
+        blf.position(FONT, margin, text_bottom, 0)
+        blf.draw(FONT, self.stage_label)
+        clock_width = blf.dimensions(FONT, self.clock)[0]
+        blf.position(FONT, margin + width - clock_width, text_bottom, 0)
+        blf.draw(FONT, self.clock)
+        blf.disable(FONT, blf.SHADOW)
 
     def start(self, *, uv_editor):
         # registering again leaks the old draw handlers
@@ -43,23 +87,12 @@ class ProgressBar:
             return
         self.is_active = True
         self._space = bpy.types.SpaceImageEditor if uv_editor else bpy.types.SpaceView3D
-        self.update(IDLE_PROGRESS)
+        self.shares = IDLE_PROGRESS
+        self.stage_label = ""
+        self.clock = ""
         self._handle = self._space.draw_handler_add(
             self.draw, (), "WINDOW", "POST_PIXEL"
         )
-
-    def update(self, percentages, *, left=25, bottom=25, width=150, height=5):
-        top = bottom + height
-        start = left
-        for index in range(3):
-            end = (width * percentages[index]) + start
-            self._batch[index] = batch_for_shader(
-                _get_shader(),
-                "TRIS",
-                {"pos": ((start, bottom), (end, bottom), (start, top), (end, top))},
-                indices=((0, 1, 2), (2, 1, 3)),
-            )
-            start = end
 
     def remove(self):
         if self.is_active:

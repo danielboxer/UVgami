@@ -28,7 +28,7 @@ from ..utils.ui import popup, set_status, switch_solid_color, tag_redraw
 from .batch import BatchProcess, last_meaningful_line
 from .job import Join, Result, TransferReport, merge_outputs
 from .logger import logger
-from .progress_bar import IDLE_PROGRESS, progress_bar
+from .progress_bar import progress_bar
 
 
 class SettingsCopy:
@@ -54,11 +54,38 @@ PendingTransfer = namedtuple(
 )
 
 
+PREPARATION_STEPS = (
+    "symmetry",
+    "segmentation",
+    "classification",
+    "preseed",
+    "no seams flatten",
+)
+
+
 class Preparing:
     def __init__(self, name, cancel):
         self.name = name
         self.cancel = cancel
-        self.fraction = 0.0
+        self.step = None
+        self.step_fraction = 0.0
+
+    def start_step(self, step):
+        self.step = step
+        self.step_fraction = 0.0
+
+    @property
+    def before_segmentation(self):
+        return self.step in (None, "symmetry")
+
+    def fraction_of(self, step):
+        if self.step is None:
+            return 0.0
+        current = PREPARATION_STEPS.index(self.step)
+        target = PREPARATION_STEPS.index(step)
+        if current == target:
+            return self.step_fraction
+        return float(current > target)
 
 
 EngineFailure = namedtuple("EngineFailure", ["unwrap", "handle", "detail"])
@@ -68,10 +95,19 @@ STOP_SECONDS = 180
 STATUS_SECONDS = 5
 DISPATCH_SECONDS = 0.1
 QUEUED_DISPATCH_SECONDS = 0.02
-TRANSFER_PROGRESS_SHARE = 0.4
-PREPARATION_PROGRESS_SHARE = 0.2
+STAGE_LABELS = {
+    "preparation": "Preparing",
+    "segmentation": "Loading regions",
+    "unwrapping": "Unwrapping",
+    "finishing": "Finishing",
+    "packing": "Packing",
+}
 # sidebar rebuilds during a click drop the click
 PANEL_REDRAW_SECONDS = 1.0
+
+
+def fill_shares(fraction):
+    return numpy.array((fraction, 0.0, 1 - fraction))
 
 
 class UnwrapManager:
@@ -87,6 +123,7 @@ class UnwrapManager:
         self._dispatch_handle = None
         self.pieces_still_arriving = 0
         self.preparing = []
+        self.done_preparing = []
         self.session_number = 0
         self.summary = []
         self.summary_failed = False
@@ -114,7 +151,9 @@ class UnwrapManager:
         self._drawn_panel_state = None
         self._panel_drawn_at = 0.0
         self.session_started_at = time.monotonic()
-        self.progress = numpy.array(IDLE_PROGRESS)
+        self.progress = None
+        self._unpacked_groups = None
+        self._pack_group_count = 0
 
     @property
     def active(self):
@@ -147,13 +186,13 @@ class UnwrapManager:
         self.engine_ctx = engine_ctx
         self.props = SettingsCopy(bpy.context.scene.uvgami)
         self._fill_slots()
-        if get_preferences().show_progress_bar:
-            progress_bar.start(uv_editor=uv_editor)
+        progress_bar.start(uv_editor=uv_editor)
         self.in_uv_editor = uv_editor
         self.is_active = True
         self.clear_summary()
         self._dispatch_handle = self._dispatch
         bpy.app.timers.register(self._dispatch_handle)
+        self._update_progress_bar()
 
     def _fill_slots(self):
         props = self.props
@@ -327,8 +366,6 @@ class UnwrapManager:
                                 )
                             )
 
-            if self._running or self._queue:
-                logger.mark_unwrapping()
             logger.update_time()
             self._update_progress_bar()
 
@@ -362,6 +399,17 @@ class UnwrapManager:
                 and self.pieces_still_arriving == 0
                 and not self.pending_transfers
             ):
+                # blender redraws only between timer ticks, and a pack can block for seconds
+                if not self.packing:
+                    self._start_packing()
+                    if self._unpacked_groups:
+                        self._update_progress_bar()
+                        return DISPATCH_SECONDS
+                if self._unpacked_groups:
+                    self._pack(self._unpacked_groups.pop(0))
+                if self._unpacked_groups:
+                    self._update_progress_bar()
+                    return DISPATCH_SECONDS
                 self.finish_session()
                 return None
 
@@ -373,49 +421,75 @@ class UnwrapManager:
 
         return QUEUED_DISPATCH_SECONDS if self._queue else DISPATCH_SECONDS
 
-    def _update_progress_bar(self):
-        active = self.active
+    def _engine_shares(self, active):
         pieces = active + [unwrap for unwrap, _ in self.results]
-        if not pieces and not self.preparing:
-            return
-        engine = numpy.array(
-            [unwrap.progress for unwrap in active]
-            + [(1.0, 0.0, 0.0)] * len(self.results)
-        ).reshape(-1, 3)
-        jobs = [unwrap.transfer_uvs_job for unwrap in pieces]
-        has_transfer = numpy.array(
-            [job is not None and not job.settled for job in jobs], dtype=bool
-        )
-        reported = {entry.job: entry.job.progress for entry in self.pending_transfers}
-        transferred = numpy.array([reported.get(job, 0.0) for job in jobs], dtype=float)
-        share = TRANSFER_PROGRESS_SHARE * has_transfer
-        piece_progress = engine * (1 - share)[:, None]
-        piece_progress[:, 0] += share * transferred
-        piece_progress[:, 2] += share * (1 - transferred)
-
+        engine = [unwrap.progress for unwrap in active]
+        engine += [(1.0, 0.0, 0.0)] * len(self.results)
         rows_by_object = {}
-        for unwrap, row in zip(pieces, piece_progress):
+        for unwrap, row in zip(pieces, engine, strict=True):
             rows_by_object.setdefault(unwrap.input_name, []).append(row)
-        prepared = {unwrap.input_name for unwrap in pieces if unwrap.had_preparation}
-        share = PREPARATION_PROGRESS_SHARE
-        object_progress = []
-        for name, rows in rows_by_object.items():
-            row = numpy.mean(rows, axis=0)
-            if name in prepared:
-                row = share * numpy.array((1.0, 0.0, 0.0)) + (1 - share) * row
-            object_progress.append(row)
-        for entry in self.preparing:
-            done = share * entry.fraction
-            object_progress.append(numpy.array((done, 0.0, 1 - done)))
-        progress = numpy.mean(object_progress, axis=0)
-        if get_preferences().show_progress_bar and not numpy.array_equal(
-            progress, self.progress
-        ):
-            progress_bar.update(progress)
+        object_progress = [numpy.mean(rows, axis=0) for rows in rows_by_object.values()]
+        return numpy.mean(object_progress, axis=0)
+
+    def _finishing_shares(self):
+        pieces = self.active + [unwrap for unwrap, _ in self.results]
+        jobs = {unwrap.transfer_uvs_job for unwrap in pieces} - {None}
+        reported = {entry.job: entry.job.progress for entry in self.pending_transfers}
+        if not jobs:
+            return fill_shares(1.0)
+        transferred = sum(reported.get(job, 1.0) for job in jobs)
+        return fill_shares(transferred / len(jobs))
+
+    def _packing_shares(self):
+        packed = self._pack_group_count - len(self._unpacked_groups)
+        return fill_shares(packed / self._pack_group_count)
+
+    def _progress(self):
+        if self.packing:
+            return "packing", self._packing_shares()
+        active = self.active
+        if not active and not self.results and not self.preparing:
+            return None
+        done = [1.0] * len(self.done_preparing)
+        waiting = any(entry.before_segmentation for entry in self.preparing)
+        segmenting = any(entry.step == "segmentation" for entry in self.preparing)
+        if segmenting or (waiting and self.engine.splits_regions(self.props)):
+            fractions = done + [
+                entry.fraction_of("segmentation") for entry in self.preparing
+            ]
+            return "segmentation", fill_shares(numpy.mean(fractions))
+        if self.preparing:
+            fractions = done + [
+                entry.fraction_of("preseed") for entry in self.preparing
+            ]
+            return "preparation", fill_shares(numpy.mean(fractions))
+        if active:
+            return "unwrapping", self._engine_shares(active)
+        return "finishing", self._finishing_shares()
+
+    def _update_progress_bar(self):
+        progress = self._progress()
+        if progress is None:
+            return
+        stage, shares = progress
+        progress = (stage, tuple(shares.tolist()))
+        stage_changed = self.progress is None or stage != self.progress[0]
+        if stage_changed:
+            logger.enter_stage(STAGE_LABELS[stage])
+        minutes, seconds = divmod(self.elapsed_seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        clock = (
+            f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+        )
+        drawn = (progress_bar.shares, progress_bar.stage_label, progress_bar.clock)
+        if (progress[1], STAGE_LABELS[stage], clock) != drawn:
+            progress_bar.shares = progress[1]
+            progress_bar.stage_label = STAGE_LABELS[stage]
+            progress_bar.clock = clock
             tag_redraw(("WINDOW",))
         self.progress = progress
         now = time.monotonic()
-        if now - self._panel_drawn_at < PANEL_REDRAW_SECONDS:
+        if not stage_changed and now - self._panel_drawn_at < PANEL_REDRAW_SECONDS:
             return
         state = self._panel_state()
         if state != self._drawn_panel_state:
@@ -429,7 +503,6 @@ class UnwrapManager:
 
     def _panel_state(self):
         return (
-            self.elapsed_seconds,
             len(self.results),
             self.is_viewer_active,
             tuple(entry.name for entry in self.preparing),
@@ -817,18 +890,29 @@ class UnwrapManager:
             self.record_result(unwrap, Result.CANCELLED)
         self.finish_session()
 
+    @property
+    def packing(self):
+        return self._unpacked_groups is not None
+
+    def _start_packing(self):
+        objects = self._pack_output_objects
+        if self.props.combine_uvs and objects:
+            groups = [objects]
+        else:
+            groups = [[obj] for obj in objects]
+        self._unpacked_groups = groups
+        self._pack_group_count = len(groups)
+
+    def _pack(self, objects):
+        existing = [obj for obj in objects if check_exists(obj)]
+        if existing:
+            pack_objects(existing, self.props)
+
     def finish_session(self):
-        props = self.props
-        if props.pack_after_unwrap and self._pack_output_objects:
-            valid_objects = [
-                obj for obj in self._pack_output_objects if check_exists(obj)
-            ]
-            if valid_objects:
-                if props.combine_uvs:
-                    pack_objects(valid_objects, props)
-                else:
-                    for obj in valid_objects:
-                        pack_objects([obj], props)
+        if not self.packing:
+            self._start_packing()
+        for objects in self._unpacked_groups:
+            self._pack(objects)
 
         counts = self._result_counts()
         bpy.ops.ed.undo_push(message="UVgami Unwrap")
@@ -930,6 +1014,7 @@ class UnwrapManager:
 
     def drop_preparing(self, entry):
         self.preparing.remove(entry)
+        self.done_preparing.append(entry)
 
     def finished_adding(self):
         self.pieces_still_arriving -= 1
@@ -943,6 +1028,7 @@ class UnwrapManager:
             entry.cancel()
         # file loads remove the builder timers that clear these
         self.preparing.clear()
+        self.done_preparing.clear()
         self.pieces_still_arriving = 0
         for unwrap in list(self._running):
             unwrap.stop_process()
@@ -966,6 +1052,7 @@ class UnwrapManager:
         self.exit_viewer = True
         self.is_viewer_active = False
         self.is_active = False
+        self._unpacked_groups = None
         self._pack_output_objects.clear()
         for path in get_io_dir_paths():
             clear_io_dir(path)

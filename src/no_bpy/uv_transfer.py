@@ -222,6 +222,13 @@ def _weld_overlaps(parts, part_output_faces, anchor, welded_uvs, layout, repack)
     return False
 
 
+PROGRESS_REPORTS = 100
+# share of transfer_exact's time at the end of each step, timed on a 90k quad grid
+SETUP_END = 0.2
+MATCH_END = 0.65
+ASSIGN_END = 0.85
+
+
 def transfer_exact(
     input_positions,
     input_polygons,
@@ -231,6 +238,7 @@ def transfer_exact(
     repack=True,
     partial=False,
     original_face_of_output_face=None,
+    progress=None,
 ):
     if original_face_of_output_face is not None and len(
         original_face_of_output_face
@@ -261,7 +269,11 @@ def transfer_exact(
     input_vertex_local = []
     input_loop_start = []
     loop_cursor = 0
+    input_face_count = len(input_polygons)
+    input_report_every = max(1, input_face_count // PROGRESS_REPORTS)
     for face_index, polygon in enumerate(input_polygons):
+        if progress is not None and face_index % input_report_every == 0:
+            progress(SETUP_END * face_index / input_face_count)
         input_loop_start.append(loop_cursor)
         loop_cursor += len(polygon)
         input_face_vertex_sets.append(set(polygon))
@@ -299,7 +311,13 @@ def transfer_exact(
     face_parts = [[] for _ in input_polygons]
     part_output_faces = [[] for _ in input_polygons]
 
+    output_face_count = len(output_polygons)
+    output_report_every = max(1, output_face_count // PROGRESS_REPORTS)
     for output_face, output_vertices in enumerate(output_polygons):
+        if progress is not None and output_face % output_report_every == 0:
+            progress(
+                SETUP_END + (MATCH_END - SETUP_END) * output_face / output_face_count
+            )
         corner_candidates = []
         for output_vertex in output_vertices:
             matching_vertices = candidates(output_vertex)
@@ -359,6 +377,10 @@ def transfer_exact(
     split_faces = {}
     untouched = set()
     for face_index, polygon in enumerate(input_polygons):
+        if progress is not None and face_index % input_report_every == 0:
+            progress(
+                MATCH_END + (ASSIGN_END - MATCH_END) * face_index / input_face_count
+            )
         parts = face_parts[face_index]
         if partial and not parts:
             untouched.add(face_index)
@@ -427,6 +449,8 @@ def transfer_exact(
             )
         else:
             faces.extend(parts)
+    if progress is not None:
+        progress(ASSIGN_END)
     seams = torn_interior_edges(
         [vertices for vertices, _ in faces], [uvs for _, uvs in faces], SEAM_TOLERANCE
     )
@@ -441,6 +465,7 @@ def transfer_exact_job(
     output_corners,
     output_totals,
     output_loop_uvs,
+    progress,
     **options,
 ):
     return transfer_exact(
@@ -449,5 +474,6 @@ def transfer_exact_job(
         output_positions,
         faces_from_arrays(output_corners, output_totals),
         faces_from_arrays(output_loop_uvs, output_totals),
+        progress=progress,
         **options,
     )

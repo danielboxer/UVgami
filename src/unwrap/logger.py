@@ -60,9 +60,7 @@ class Info:
     def __init__(self):
         self.started = time.strftime("%H:%M:%S")
         self.time = 0
-        self.pre_processing_time = 0
-        self.unwrap_time = 0
-        self.post_processing_time = 0
+        self.stage_seconds = {}
         self.errors = []
         self.status = "In Progress"
         self.written_to_file = False
@@ -73,12 +71,12 @@ class Info:
 
     def get_time(self):
         text = f"{self.time:.2f}s"
-        if self.unwrap_time:
-            text += (
-                f" (pre-processing {self.pre_processing_time:.2f}s,"
-                f" unwrap {self.unwrap_time:.2f}s,"
-                f" post-processing {self.post_processing_time:.2f}s)"
+        if self.stage_seconds:
+            stages = ", ".join(
+                f"{stage} {seconds:.2f}s"
+                for stage, seconds in self.stage_seconds.items()
             )
+            text += f" ({stages})"
         return text
 
     def get_objects(self):
@@ -120,8 +118,8 @@ class Logger:
     def __init__(self):
         self.unwrap_info = []
         self.start_time = 0
-        self.unwrap_start = None
-        self.unwrap_end = None
+        self.stage = None
+        self.timed_until = 0
         self.header = None
 
     def reset(self):
@@ -132,8 +130,8 @@ class Logger:
         info = Info()
         self.unwrap_info.append(info)
         self.start_time = time.perf_counter()
-        self.unwrap_start = None
-        self.unwrap_end = None
+        self.stage = None
+        self.timed_until = self.start_time
         return info
 
     def discard_refused_run(self):
@@ -173,22 +171,20 @@ class Logger:
         blocks = _logged_blocks_with(self.header or block_header(), pending)
         return "\n\n".join("\n".join(block) for block in blocks)
 
-    def mark_unwrapping(self):
-        self.unwrap_end = time.perf_counter()
-        if self.unwrap_start is None:
-            self.unwrap_start = self.unwrap_end
+    def enter_stage(self, stage):
+        self.update_time()
+        self.stage = stage
 
     def update_time(self):
         info = self.get_latest()
-        info.time = time.perf_counter() - self.start_time
-        if self.unwrap_start is None:
-            info.pre_processing_time = info.time
-            return
-        info.pre_processing_time = self.unwrap_start - self.start_time
-        info.unwrap_time = self.unwrap_end - self.unwrap_start
-        info.post_processing_time = (
-            info.time - info.pre_processing_time - info.unwrap_time
-        )
+        now = time.perf_counter()
+        info.time = now - self.start_time
+        if self.stage is not None:
+            elapsed = now - self.timed_until
+            info.stage_seconds[self.stage] = (
+                info.stage_seconds.get(self.stage, 0) + elapsed
+            )
+        self.timed_until = now
 
 
 logger = Logger()

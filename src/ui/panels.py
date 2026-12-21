@@ -52,14 +52,13 @@ def draw_summary(layout):
 
 def draw_queue(box):
     active_unwraps = manager.active
-    if not active_unwraps and not manager.preparing and not manager.pending_transfers:
+    if not (
+        active_unwraps
+        or manager.preparing
+        or manager.pending_transfers
+        or manager.packing
+    ):
         return
-    row = box.box().row()
-    row.alignment = "CENTER"
-    minutes, seconds = divmod(manager.elapsed_seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    clock = f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
-    row.label(text=f"UV unwrap in progress {clock}")
 
     jobs, singles = _jobs_and_singles(active_unwraps)
     rows = (
@@ -77,17 +76,17 @@ def draw_queue(box):
         _draw_single_row(box, unwrap)
 
     for entry in manager.preparing:
-        _draw_background_row(box, entry.name, entry.name)
+        _draw_background_row(box, entry.name)
 
     for transfer in manager.pending_transfers:
-        _draw_background_row(box, f"{transfer.name} (finishing)", transfer.name)
+        _draw_background_row(box, transfer.name)
 
     box.separator()
 
 
-def _draw_background_row(box, label, name):
+def _draw_background_row(box, name):
     row = box.box().row()
-    row.label(text=label, icon="SORTTIME")
+    row.label(text=name, icon="SORTTIME")
     row.operator("uvgami.cancel_background", text="", icon="CANCEL").name = name
 
 

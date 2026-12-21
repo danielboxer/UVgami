@@ -16,7 +16,7 @@ WEIGHTS_SETTING = "weights"
 
 SETTING_ICONS_AND_LABELS = {
     "priority": IconAndLabel("priority", "Priority"),
-    "split_regions": IconAndLabel("regions", "Segmentation"),
+    "split_regions": IconAndLabel("regions", "Regions"),
     "import_uvs": IconAndLabel("import-uvs", "Import UVs"),
     WEIGHTS_SETTING: IconAndLabel("seam-restrictions", "Seam Weights"),
     "proxy_mode": IconAndLabel("proxy", "Proxy"),
@@ -399,11 +399,6 @@ class UVGAMI_AP_preferences(bpy.types.AddonPreferences):
         description="Show a popup when all meshes are finished unwrapping",
         default=False,
     )
-    show_progress_bar: bpy.props.BoolProperty(
-        name="Progress Bar",
-        description="Display a progress bar in the 3D view and UV editor during an unwrap",
-        default=True,
-    )
 
     def draw(self, context):
         layout = self.layout
@@ -412,7 +407,7 @@ class UVGAMI_AP_preferences(bpy.types.AddonPreferences):
         row = box.row()
         row.label(text="General", icon="PREFERENCES")
 
-        grid = box.grid_flow(row_major=True, columns=3, even_columns=True)
+        grid = box.grid_flow(row_major=True, columns=2, even_columns=True)
 
         row = grid.row()
         row.label(icon="FILE_TICK")
@@ -421,10 +416,6 @@ class UVGAMI_AP_preferences(bpy.types.AddonPreferences):
         row = grid.row()
         row.label(icon="WINDOW")
         row.prop(self, "show_popup")
-
-        row = grid.row()
-        row.label(icon="SORTTIME")
-        row.prop(self, "show_progress_bar")
 
         box.separator()
 
