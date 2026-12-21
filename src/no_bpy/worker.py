@@ -240,7 +240,7 @@ def _cancel_requested(folder):
     return cancelled
 
 
-def _print_progress(fraction):
+def print_progress(fraction):
     print(f"{PROGRESS_PREFIX}{fraction}", flush=True)
 
 
@@ -254,7 +254,7 @@ def run_in_worker(folder):
     if "cancelled" in parameters:
         kwargs["cancelled"] = _cancel_requested(folder)
     if "progress" in parameters:
-        kwargs["progress"] = _print_progress
+        kwargs["progress"] = print_progress
     if "receive" in parameters:
 
         def receive():

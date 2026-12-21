@@ -99,6 +99,13 @@ def _read_relaxed(path, _):
 
 
 def _relaxed(optcuts, workdir, positions, triangles, uvs, cancelled):
+    uv_edges = uvs[triangles[:, 1:]] - uvs[triangles[:, :1]]
+    against_map = (
+        uv_edges[:, 0, 0] * uv_edges[:, 1, 1] - uv_edges[:, 0, 1] * uv_edges[:, 1, 0]
+        < 0
+    )
+    # faces wound against their neighbours have flipped uvs in the relax input
+    triangles = numpy.where(against_map[:, None], triangles[:, ::-1], triangles)
     folder = new_run_folder(workdir)
     obj_path = folder / f"{RELAX_INPUT_STEM}.obj"
     with obj_path.open("w") as file:
